@@ -123,7 +123,7 @@ fuel-core-types = { version = "0.48.5", path = "./crates/types", default-feature
 fuel-core-upgradable-executor = { version = "0.48.5", path = "./crates/services/upgradable-executor" }
 fuel-core-wasm-executor = { version = "0.48.5", path = "./crates/services/upgradable-executor/wasm-executor", default-features = false }
 fuel-gas-price-algorithm = { version = "0.48.5", path = "crates/fuel-gas-price-algorithm" }
-fuel-vm-private = { git = "https://github.com/FuelLabs/fuel-vm", rev = "839b1d68eb0c606d313734405fc30b6b61130c87", version = "0.66.5", package = "fuel-vm", default-features = false }
+fuel-vm-private = { git = "https://github.com/FuelLabs/fuel-vm", rev = "4a42a5be20d61e4496170003838e6ff3a6d40e24", version = "0.66.5", package = "fuel-vm", default-features = false }
 futures = "0.3"
 hex = { version = "0.4", features = ["serde"] }
 hyper = { version = "1.7", features = ["http1", "http2", "server"] }
