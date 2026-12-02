@@ -208,8 +208,9 @@ pub(crate) fn observations(
     reason = "a u128 times a u64 plus the positive u128 denominator fits in U256"
 )]
 fn price(rate: Ratio<u128>, base: u64) -> Option<u64> {
-    let product = U256::from(*rate.numer()) * U256::from(base);
-    let divisor = U256::from(*rate.denom());
+    let (numerator, denominator) = rate.into_raw();
+    let product = U256::from(numerator) * U256::from(base);
+    let divisor = U256::from(denominator);
     ((product + divisor - 1) / divisor).try_into().ok()
 }
 
@@ -218,8 +219,10 @@ fn price(rate: Ratio<u128>, base: u64) -> Option<u64> {
     reason = "two u128 factors and a u32 margin fit in U512"
 )]
 fn changed(rate: Ratio<u128>, old: Ratio<u128>, threshold_bps: u32) -> bool {
-    let target = U512::from(*rate.numer()) * U512::from(*old.denom());
-    let previous = U512::from(*rate.denom()) * U512::from(*old.numer());
+    let (new_asset, new_base) = rate.into_raw();
+    let (old_asset, old_base) = old.into_raw();
+    let target = U512::from(new_asset) * U512::from(old_base);
+    let previous = U512::from(new_base) * U512::from(old_asset);
     let difference = core::cmp::max(target, previous) - core::cmp::min(target, previous);
     difference * 10_000 > previous * threshold_bps
 }
