@@ -19,6 +19,8 @@ For your own local network, set the shell variable `FUEL_ASSET_ID` to the canoni
 
 After inclusion, both `SuccessStatus` and `FailureStatus` expose `totalFee`, the exact amount charged including the tip, in the smallest units of `feeAssetId`. Wallets display it with that asset's decimals and symbol. Without a `FeeAsset` policy the denomination is the chain's base asset.
 
+Preconfirmation `totalFee` uses the same units. Read the asset from the Change output selected by the signed transaction’s `FeeAsset` policy. If the transaction is unavailable, wait for the finalized `feeAssetId` before displaying the fee.
+
 Producer and follower RPCs expose the rates published on chain. The two rate fields are the fee asset gas price and base gas price from the most recent positive-base-price Mint pair. Their quotient is the exchange rate.
 
 ```graphql

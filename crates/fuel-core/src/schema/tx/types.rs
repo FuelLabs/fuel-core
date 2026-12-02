@@ -259,6 +259,8 @@ impl PreconfirmationSuccessStatus {
         self.status.total_gas.into()
     }
 
+    /// Fee including the tip, in the smallest units of the signed transaction's fee asset.
+    /// If the transaction is unavailable, wait for the finalized feeAssetId.
     async fn total_fee(&self) -> U64 {
         self.status.total_fee.into()
     }
@@ -386,6 +388,8 @@ impl PreconfirmationFailureStatus {
         self.status.total_gas.into()
     }
 
+    /// Fee including the tip, in the smallest units of the signed transaction's fee asset.
+    /// If the transaction is unavailable, wait for the finalized feeAssetId.
     async fn total_fee(&self) -> U64 {
         self.status.total_fee.into()
     }

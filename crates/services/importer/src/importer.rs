@@ -22,6 +22,7 @@ use fuel_core_storage::{
 use fuel_core_types::{
     blockchain::{
         SealedBlock,
+        block::Block,
         consensus::Consensus,
     },
     fuel_tx::{
@@ -99,6 +100,7 @@ struct ImporterInner<D, E, V> {
     database: D,
     executor: E,
     verifier: V,
+    on_commit: Box<dyn Fn(&Block) + Send + Sync>,
     chain_id: ChainId,
     broadcast: broadcast::Sender<ImporterResult>,
     commands: mpsc::UnboundedReceiver<Commands>,
@@ -147,6 +149,18 @@ impl Importer {
         E: Validator + 'static,
         V: BlockVerifier + 'static,
     {
+        Self::new_with_observer(chain_id, config, database, executor, verifier, |_| {})
+    }
+
+    /// Calls `on_commit` after storage commits and before notifying block subscribers.
+    pub fn new_with_observer(
+        chain_id: ChainId,
+        config: Config,
+        database: impl ImporterDatabase + Transactional + 'static,
+        executor: impl Validator + 'static,
+        verifier: impl BlockVerifier + 'static,
+        on_commit: impl Fn(&Block) + Send + Sync + 'static,
+    ) -> Self {
         // We use semaphore as a back pressure mechanism instead of a `broadcast`
         // channel because we want to prevent committing to the database results
         // that will not be processed.
@@ -158,6 +172,7 @@ impl Importer {
             database,
             executor,
             verifier,
+            on_commit: Box::new(on_commit),
             chain_id,
             commands: receiver,
             broadcast: broadcast.clone(),
@@ -393,6 +408,7 @@ where
 
         self.database
             .commit_changes(StorageChanges::ChangesList(vec![block_changes, changes]))?;
+        (self.on_commit)(block);
 
         if self.metrics {
             Self::update_metrics(&result, &actual_next_height);

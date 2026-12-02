@@ -71,11 +71,23 @@ impl BlockImporterAdapter {
         verifier: VerifierAdapter,
     ) -> Self {
         let database_for_height = database.clone();
-        let importer = Importer::new(chain_id, config, database, executor, verifier);
+        let importer = Importer::new_with_observer(
+            chain_id,
+            config,
+            database,
+            executor,
+            verifier,
+            move |block| {
+                fee_asset_rates.observe(
+                    &crate::service::fee_assets::observations(block),
+                    *block.header().height(),
+                    block.header().time(),
+                );
+            },
+        );
         Self {
             block_importer: Arc::new(importer),
             database: database_for_height,
-            fee_asset_rates,
         }
     }
 

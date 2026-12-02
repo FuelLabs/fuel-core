@@ -425,10 +425,22 @@ async fn execute_and_commit_assert(
     verifier: MockBlockVerifier,
 ) -> Result<(), Error> {
     let expected_to_broadcast = sealed_block.clone();
-    let importer = Importer::default_config(underlying_db, executor, verifier);
+    let (committed, observed) = std::sync::mpsc::channel();
+    let importer = Importer::new_with_observer(
+        Default::default(),
+        Default::default(),
+        underlying_db,
+        executor,
+        verifier,
+        move |block| committed.send(block.id()).unwrap(),
+    );
 
     let mut imported_blocks = importer.subscribe();
     let result = importer.execute_and_commit(sealed_block).await;
+    assert_eq!(
+        observed.try_recv().ok(),
+        result.is_ok().then(|| expected_to_broadcast.entity.id())
+    );
 
     if result.is_ok() {
         let actual_sealed_block = imported_blocks.try_recv().unwrap();

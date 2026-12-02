@@ -1860,12 +1860,7 @@ impl BlockImporter for BlockImporterAdapter {
         &self,
         result: UncommittedImporterResult<Changes>,
     ) -> anyhow::Result<()> {
-        let block = &result.result().sealed_block.entity;
-        let observations = crate::service::fee_assets::observations(block);
-        let (height, time) = (*block.header().height(), block.header().time());
         self.block_importer.commit_result(result).await?;
-        // A second locally produced block can start before the off-chain indexer catches up.
-        self.fee_asset_rates.observe(&observations, height, time);
         Ok(())
     }
 
