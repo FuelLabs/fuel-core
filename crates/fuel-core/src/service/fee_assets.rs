@@ -18,6 +18,7 @@ use primitive_types::{
 use std::{
     collections::BTreeMap,
     num::NonZeroU64,
+    ops::RangeInclusive,
     sync::Arc,
 };
 
@@ -27,7 +28,7 @@ pub mod feed;
 #[derive(Clone, Debug, Default)]
 struct Target {
     rate: Option<Ratio<u128>>,
-    expires: Option<u64>,
+    valid_at: Option<RangeInclusive<u64>>,
     announced: Option<Ratio<u128>>,
     announced_at_zero: Option<Ratio<u128>>,
     last_mint: Option<BlockHeight>,
@@ -45,7 +46,9 @@ impl Target {
             .or_else(|| observed.map(|r| Ratio::new(r.0.into(), r.1.get().into())));
         let now = u64::try_from(time.to_unix()).unwrap_or_default();
         let proposed = self.rate.filter(|new| {
-            self.expires.is_none_or(|end| now <= end)
+            self.valid_at
+                .as_ref()
+                .is_none_or(|span| span.contains(&now))
                 && old.is_none_or(|old| changed(*new, old, threshold))
         });
         Some((proposed.or(old)?, proposed.is_some()))
@@ -249,23 +252,24 @@ mod tests {
             2.into(),
             now,
         );
-        let set_target = |rate, until| {
+        let set_target = |rate, valid_at| {
             let mut state = rates.0.write();
             state.threshold_bps = 500;
             let target = state.targets.as_mut().unwrap().get_mut(&asset).unwrap();
             target.rate = Some(rate);
-            target.expires = Some(until);
+            target.valid_at = Some(valid_at);
         };
-        set_target(Ratio::new(21, 10), 100);
+        set_target(Ratio::new(21, 10), 90..=100);
         assert!(!snapshot(10).unwrap().announce); // exactly 5%
-        set_target(Ratio::new(43, 20), 100);
+        set_target(Ratio::new(43, 20), 100..=105);
         let updated = snapshot(10).unwrap();
         assert!(updated.announce);
         assert_eq!(updated.gas_price, 22);
-        set_target(Ratio::new(43, 20), 99);
+        assert!(!rates.snapshot(10, Tai64::from_unix(99))[&asset].announce);
+        set_target(Ratio::new(43, 20), 90..=99);
         assert_eq!(snapshot(10).unwrap().gas_price, 20);
         assert!(!snapshot(10).unwrap().announce);
-        set_target(Ratio::new(3, 2), 100);
+        set_target(Ratio::new(3, 2), 90..=100);
         assert_eq!(snapshot(3).unwrap().gas_price, 5);
         rates.observe(
             &[(asset, Some(FeeRate(5, 3.try_into().unwrap())))],
