@@ -641,6 +641,7 @@ fn get_sorted_out_tx1_2_3() {
         .get_pool()
         .write()
         .extract_transactions_for_block(Constraints {
+            fee_asset_prices: Default::default(),
             minimal_gas_price: 0,
             max_gas: u64::MAX,
             maximum_txs: u16::MAX,
@@ -699,6 +700,7 @@ fn get_sorted_out_tx_same_tips() {
         .get_pool()
         .write()
         .extract_transactions_for_block(Constraints {
+            fee_asset_prices: Default::default(),
             minimal_gas_price: 0,
             max_gas: u64::MAX,
             maximum_txs: u16::MAX,
@@ -757,6 +759,7 @@ fn get_sorted_out_zero_tip() {
         .get_pool()
         .write()
         .extract_transactions_for_block(Constraints {
+            fee_asset_prices: Default::default(),
             minimal_gas_price: 0,
             max_gas: u64::MAX,
             maximum_txs: u16::MAX,
@@ -815,6 +818,7 @@ fn get_sorted_out_tx_profitable_ratios() {
         .get_pool()
         .write()
         .extract_transactions_for_block(Constraints {
+            fee_asset_prices: Default::default(),
             minimal_gas_price: 0,
             max_gas: u64::MAX,
             maximum_txs: u16::MAX,
@@ -855,6 +859,7 @@ fn get_sorted_out_tx_by_creation_instant() {
         .get_pool()
         .write()
         .extract_transactions_for_block(Constraints {
+            fee_asset_prices: Default::default(),
             minimal_gas_price: 0,
             max_gas: u64::MAX,
             maximum_txs: u16::MAX,
@@ -907,8 +912,17 @@ fn fee_asset_admission_uses_the_configured_rate_and_signed_fee_cap() {
         fn next_gas_price(&self) -> u64 {
             4
         }
-        fn fee_asset_rate(&self, asset: &AssetId) -> Option<NonZeroU64> {
-            NonZeroU64::new(3).filter(|_| *asset == self.0)
+        fn fee_asset_rate(
+            &self,
+            asset: &AssetId,
+            _: u64,
+        ) -> Option<fuel_core_types::services::txpool::FeeRate> {
+            (*asset == self.0).then(|| {
+                fuel_core_types::services::txpool::FeeRate(
+                    3.try_into().unwrap(),
+                    NonZeroU64::MIN,
+                )
+            })
         }
     }
 
@@ -961,15 +975,31 @@ fn fee_asset_admission_uses_the_configured_rate_and_signed_fee_cap() {
     let pool = universe.get_pool();
     let mut pool = pool.write();
     pool.insert(Arc::new(pooled), universe.database()).unwrap();
-    let select = |minimal_gas_price| Constraints {
-        minimal_gas_price,
-        max_gas: u64::MAX,
-        maximum_txs: u16::MAX,
-        maximum_block_size: u32::MAX,
-        excluded_contracts: Default::default(),
+    let select = |minimal_gas_price: u64, multiplier| {
+        let rate =
+            fuel_core_types::services::txpool::FeeRate(multiplier, NonZeroU64::MIN);
+        Constraints {
+            fee_asset_prices: Arc::new(
+                [(
+                    asset,
+                    fuel_core_types::services::txpool::FeeAssetPrice {
+                        rate,
+                        gas_price: minimal_gas_price * multiplier,
+                        announce: false,
+                        observed: Some((rate, Default::default())),
+                    },
+                )]
+                .into(),
+            ),
+            minimal_gas_price,
+            max_gas: u64::MAX,
+            maximum_txs: u16::MAX,
+            maximum_block_size: u32::MAX,
+            excluded_contracts: Default::default(),
+        }
     };
-    assert!(pool.extract_transactions_for_block(select(5)).is_empty());
-    assert_eq!(pool.extract_transactions_for_block(select(4)).len(), 1);
+    assert!(pool.extract_transactions_for_block(select(4, 4)).is_empty());
+    assert_eq!(pool.extract_transactions_for_block(select(4, 3)).len(), 1);
     assert!(matches!(
         verify(asset, asset, true, 1),
         Err(Error::InsufficientMaxFee { .. })
@@ -1404,6 +1434,7 @@ fn verify_and_insert__when_dependent_tx_is_extracted_new_tx_still_accepted() {
                 .get_pool()
                 .write()
                 .extract_transactions_for_block(Constraints {
+                    fee_asset_prices: Default::default(),
                     minimal_gas_price: 0,
                     max_gas: u64::MAX,
                     maximum_txs: u16::MAX,
@@ -1614,6 +1645,7 @@ fn extract__tx_with_excluded_contract() {
         .get_pool()
         .write()
         .extract_transactions_for_block(Constraints {
+            fee_asset_prices: Default::default(),
             minimal_gas_price: 0,
             max_gas: u64::MAX,
             maximum_txs: u16::MAX,

@@ -95,7 +95,8 @@ pub trait GasPriceProvider: Send + Sync + 'static {
     fn fee_asset_rate(
         &self,
         _asset_id: &fuel_core_types::fuel_types::AssetId,
-    ) -> Option<std::num::NonZeroU64> {
+        _base_price: u64,
+    ) -> Option<fuel_core_types::services::txpool::FeeRate> {
         None
     }
 

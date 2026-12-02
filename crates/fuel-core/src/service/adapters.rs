@@ -1,6 +1,4 @@
 use std::{
-    collections::BTreeMap,
-    num::NonZeroU64,
     ops::Deref,
     sync::Arc,
 };
@@ -246,7 +244,7 @@ mod universal_gas_price_provider_tests {
 /// `GasPrice` refers to the gas price at the last updated block
 #[derive(Debug)]
 pub struct UniversalGasPriceProvider<Height, GasPrice> {
-    pub(crate) fee_asset_rates: BTreeMap<AssetId, NonZeroU64>,
+    pub(crate) fee_asset_rates: super::fee_assets::FeeAssetRates,
     /// Shared state of latest gas price data
     latest_gas_price: LatestGasPrice<Height, GasPrice>,
     /// The max percentage the gas price can increase per block
@@ -268,7 +266,7 @@ impl<Height, GasPrice> UniversalGasPriceProvider<Height, GasPrice> {
     pub fn new(height: Height, price: GasPrice, percentage: u16) -> Self {
         let latest_gas_price = LatestGasPrice::new(height, price);
         Self {
-            fee_asset_rates: BTreeMap::new(),
+            fee_asset_rates: Default::default(),
             latest_gas_price,
             percentage,
         }
@@ -279,7 +277,7 @@ impl<Height, GasPrice> UniversalGasPriceProvider<Height, GasPrice> {
         percentage: u16,
     ) -> Self {
         Self {
-            fee_asset_rates: BTreeMap::new(),
+            fee_asset_rates: Default::default(),
             latest_gas_price: inner,
             percentage,
         }
@@ -306,8 +304,16 @@ impl UniversalGasPriceProvider<u32, u64> {
 }
 
 impl TxPoolGasPriceProvider for UniversalGasPriceProvider<u32, u64> {
-    fn fee_asset_rate(&self, asset_id: &AssetId) -> Option<NonZeroU64> {
-        self.fee_asset_rates.get(asset_id).copied()
+    fn fee_asset_rate(
+        &self,
+        asset_id: &AssetId,
+        base: u64,
+    ) -> Option<fuel_core_types::services::txpool::FeeRate> {
+        let price = *self
+            .fee_asset_rates
+            .snapshot(base, fuel_core_types::tai64::Tai64::now())
+            .get(asset_id)?;
+        price.observed.map(|_| price.rate)
     }
 
     fn next_gas_price(&self) -> fuel_core_txpool::GasPrice {
@@ -316,8 +322,12 @@ impl TxPoolGasPriceProvider for UniversalGasPriceProvider<u32, u64> {
 }
 
 impl GasPriceEstimate for UniversalGasPriceProvider<u32, u64> {
-    fn fee_asset_rates(&self) -> &BTreeMap<AssetId, NonZeroU64> {
-        &self.fee_asset_rates
+    fn fee_asset_prices(
+        &self,
+        base: u64,
+    ) -> fuel_core_types::services::txpool::FeeAssetPrices {
+        self.fee_asset_rates
+            .snapshot(base, fuel_core_types::tai64::Tai64::now())
     }
 
     fn worst_case_gas_price(&self, height: BlockHeight) -> Option<u64> {
@@ -351,14 +361,20 @@ impl TxPoolAdapter {
 }
 
 pub struct TransactionsSource {
+    prices: Arc<fuel_core_types::services::txpool::FeeAssetPrices>,
     tx_pool: TxPoolSharedState,
     minimum_gas_price: u64,
 }
 
 impl TransactionsSource {
-    pub fn new(minimum_gas_price: u64, tx_pool: TxPoolSharedState) -> Self {
+    pub fn new(
+        minimum_gas_price: u64,
+        prices: Arc<fuel_core_types::services::txpool::FeeAssetPrices>,
+        tx_pool: TxPoolSharedState,
+    ) -> Self {
         Self {
             tx_pool,
+            prices,
             minimum_gas_price,
         }
     }
@@ -478,6 +494,7 @@ pub struct BlockProducerAdapter {
 
 #[derive(Clone)]
 pub struct BlockImporterAdapter {
+    fee_asset_rates: super::fee_assets::FeeAssetRates,
     pub block_importer: Arc<fuel_core_importer::Importer>,
     pub database: Database,
 }

@@ -4,6 +4,14 @@ use std::sync::Arc;
 /// Interface for retrieving the gas price for a block
 pub trait GasPriceProvider {
     /// The gas price for all transactions in the block.
+    fn fee_asset_prices(
+        &self,
+        _base: u64,
+        _time: fuel_core_types::tai64::Tai64,
+    ) -> fuel_core_types::services::txpool::FeeAssetPrices {
+        Default::default()
+    }
+
     fn production_gas_price(&self) -> anyhow::Result<u64>;
 
     fn dry_run_gas_price(&self) -> anyhow::Result<u64>;

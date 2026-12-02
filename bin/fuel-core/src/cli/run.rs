@@ -284,6 +284,10 @@ pub struct Command {
     #[arg(long = "fee-asset-rate", value_name = "ASSET_ID=POSITIVE_INTEGER", value_parser = parse_fee_asset_rate)]
     pub fee_asset_rates: Vec<(AssetId, NonZeroU64)>,
 
+    /// JSON configuration for the local fee asset price feed.
+    #[arg(long, value_name = "PATH")]
+    pub fee_asset_price_feed: Option<PathBuf>,
+
     /// The cli arguments supported by the `TxPool`.
     #[clap(flatten)]
     pub tx_pool: TxPoolArgs,
@@ -396,6 +400,7 @@ impl Command {
             predefined_blocks_path,
             coinbase_recipient,
             fee_asset_rates,
+            fee_asset_price_feed,
             #[cfg(feature = "relayer")]
             relayer_args,
             #[cfg(feature = "p2p")]
@@ -793,6 +798,11 @@ impl Command {
                 max_pending_pool_size_percentage: tx_pending_pool_size_percentage,
                 metrics: metrics.is_enabled(Module::TxPool),
             },
+            fee_asset_feed: fee_asset_price_feed
+                .map(|path| -> anyhow::Result<_> {
+                    Ok(serde_json::from_reader(std::fs::File::open(path)?)?)
+                })
+                .transpose()?,
             block_producer: ProducerConfig {
                 coinbase_recipient,
                 fee_asset_rates: configured_rates,

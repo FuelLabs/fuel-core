@@ -91,8 +91,13 @@ impl TxPool for TxPoolAdapter {
         &self,
         gas_price: u64,
         _: BlockHeight,
+        prices: Arc<fuel_core_types::services::txpool::FeeAssetPrices>,
     ) -> anyhow::Result<Self::TxSource> {
-        Ok(TransactionsSource::new(gas_price, self.service.clone()))
+        Ok(TransactionsSource::new(
+            gas_price,
+            prices,
+            self.service.clone(),
+        ))
     }
 }
 

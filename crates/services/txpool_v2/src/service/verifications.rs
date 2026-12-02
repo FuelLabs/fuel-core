@@ -86,6 +86,7 @@ where
 
         let (mut metadata, fee_asset) =
             calculate_metadata(&basically_verified_tx.0, &consensus_params, version)?;
+        let base_price = self.gas_price_provider.next_gas_price();
         if let Some(asset) = fee_asset {
             if !self.chain_state_info_provider.fee_assets_enabled() {
                 return Err(Error::FeeAssetsNotActivated);
@@ -93,17 +94,14 @@ where
             if asset != *consensus_params.base_asset_id() {
                 let rate = self
                     .gas_price_provider
-                    .fee_asset_rate(&asset)
+                    .fee_asset_rate(&asset, base_price)
                     .ok_or(Error::UnsupportedFeeAsset(asset))?;
-                metadata = metadata.with_fee_asset_rate(rate);
+                metadata = metadata.with_fee_asset_rate(asset, rate);
             }
         }
 
         let gas_price_verified_tx = basically_verified_tx
-            .perform_gas_price_verifications(
-                metadata,
-                self.gas_price_provider.as_ref(),
-            )?;
+            .perform_gas_price_verifications(metadata, base_price)?;
 
         let view = self
             .persistent_storage_provider
@@ -164,9 +162,8 @@ impl BasicVerifiedTx {
     pub fn perform_gas_price_verifications(
         self,
         metadata: Metadata,
-        gas_price_provider: &dyn GasPriceProvider,
+        minimal_gas_price: u64,
     ) -> Result<GasPriceVerifiedTx, Error> {
-        let minimal_gas_price = gas_price_provider.next_gas_price();
         let max_gas_price = metadata.max_gas_price();
 
         if max_gas_price < minimal_gas_price {

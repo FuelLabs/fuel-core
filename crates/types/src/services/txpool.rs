@@ -4,6 +4,7 @@ use crate::{
     blockchain::header::ConsensusParametersVersion,
     fuel_asm::Word,
     fuel_tx::{
+        AssetId,
         Blob,
         Cacheable,
         Chargeable,
@@ -31,6 +32,7 @@ use fuel_vm_private::{
     prelude::field::Expiration,
 };
 use std::{
+    collections::BTreeMap,
     num::NonZeroU64,
     sync::Arc,
 };
@@ -38,13 +40,67 @@ use std::{
 /// Pool transaction wrapped in an Arc for thread-safe sharing
 pub type ArcPoolTx = Arc<PoolTransaction>;
 
+/// A published fee asset gas price and its positive base gas price.
+#[derive(Debug, Copy, Clone, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct FeeRate(pub u64, pub NonZeroU64);
+
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the product of two u64 values fits in u128"
+)]
+impl PartialEq for FeeRate {
+    fn eq(&self, other: &Self) -> bool {
+        u128::from(self.0) * u128::from(other.1.get())
+            == u128::from(other.0) * u128::from(self.1.get())
+    }
+}
+
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the product of two u64 values fits in u128"
+)]
+impl FeeRate {
+    /// Base units affordable with this amount of the fee asset.
+    pub fn base_units(self, amount: u64) -> u64 {
+        let base = (u128::from(amount) * u128::from(self.1.get()))
+            .checked_div(u128::from(self.0))
+            .unwrap_or(0);
+        base.try_into().unwrap_or(u64::MAX)
+    }
+
+    /// Gas price rounded up to the next fee asset unit.
+    pub fn gas_price(self, base: u64) -> Option<u64> {
+        (u128::from(base) * u128::from(self.0))
+            .div_ceil(u128::from(self.1.get()))
+            .try_into()
+            .ok()
+    }
+}
+
+/// Effective rate, price for this block and most recent positive-base Mint.
+#[derive(Debug, Copy, Clone)]
+pub struct FeeAssetPrice {
+    /// Used for pool priority and fee comparisons.
+    pub rate: FeeRate,
+    /// Gas price in fee asset units.
+    pub gas_price: u64,
+    /// An explicit announcement is due even if this block collects no fees.
+    pub announce: bool,
+    /// Published rate and height, when already known on chain.
+    pub observed: Option<(FeeRate, BlockHeight)>,
+}
+
+/// Prices taken together at the start of a block or RPC quote.
+pub type FeeAssetPrices = BTreeMap<AssetId, FeeAssetPrice>;
+
 /// Metadata for the transaction pool.
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub struct Metadata {
     version: ConsensusParametersVersion,
     size: Option<usize>,
     max_gas_price: Word,
-    fee_asset_rate: NonZeroU64,
+    fee_asset: Option<(AssetId, FeeRate)>,
     #[cfg(feature = "test-helpers")]
     max_gas: Option<Word>,
     #[cfg(feature = "test-helpers")]
@@ -61,7 +117,7 @@ impl Metadata {
         Self {
             version,
             size: Some(size),
-            fee_asset_rate: NonZeroU64::MIN,
+            fee_asset: None,
             max_gas_price,
             #[cfg(feature = "test-helpers")]
             max_gas: None,
@@ -80,7 +136,7 @@ impl Metadata {
         Self {
             version,
             size: None,
-            fee_asset_rate: NonZeroU64::MIN,
+            fee_asset: None,
             max_gas_price: 0,
             max_gas,
             tx_id,
@@ -88,15 +144,20 @@ impl Metadata {
     }
 
     /// Normalizes a maximum alternate-asset gas price for base-priced pool comparisons.
-    pub fn with_fee_asset_rate(mut self, rate: NonZeroU64) -> Self {
-        self.max_gas_price /= rate;
-        self.fee_asset_rate = rate;
+    pub fn with_fee_asset_rate(mut self, asset: AssetId, rate: FeeRate) -> Self {
+        self.fee_asset = Some((asset, rate));
         self
     }
 
     /// Returns the maximum gas price in base-asset units.
     pub fn max_gas_price(&self) -> Word {
-        self.max_gas_price
+        self.fee_asset.map_or(self.max_gas_price, |(_, rate)| {
+            if rate.0 == 0 {
+                u64::MAX
+            } else {
+                rate.base_units(self.max_gas_price)
+            }
+        })
     }
 }
 
@@ -139,13 +200,17 @@ impl PoolTransaction {
 
     /// Returns the maximum gas price in base-asset units.
     pub fn max_gas_price(&self) -> Word {
-        match self {
-            PoolTransaction::Script(_, metadata) => metadata.max_gas_price,
-            PoolTransaction::Create(_, metadata) => metadata.max_gas_price,
-            PoolTransaction::Upgrade(_, metadata) => metadata.max_gas_price,
-            PoolTransaction::Upload(_, metadata) => metadata.max_gas_price,
-            PoolTransaction::Blob(_, metadata) => metadata.max_gas_price,
-        }
+        self.metadata_inner().max_gas_price()
+    }
+
+    /// Supplemental asset selected at admission.
+    pub fn fee_asset(&self) -> Option<AssetId> {
+        self.metadata_inner().fee_asset.map(|(asset, _)| asset)
+    }
+
+    /// Maximum price in the asset signed by the payer.
+    pub fn asset_max_gas_price(&self) -> Word {
+        self.metadata_inner().max_gas_price
     }
 
     /// Returns the expiration block for a transaction.
@@ -257,7 +322,9 @@ impl PoolTransaction {
 
     /// Tip in whole base-asset units for priority comparisons.
     pub fn base_asset_tip(&self) -> Word {
-        self.tip() / self.metadata_inner().fee_asset_rate
+        self.metadata_inner()
+            .fee_asset
+            .map_or(self.tip(), |(_, rate)| rate.base_units(self.tip()))
     }
 
     pub fn tip(&self) -> Word {

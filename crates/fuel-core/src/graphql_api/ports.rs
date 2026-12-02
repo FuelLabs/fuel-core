@@ -77,11 +77,7 @@ use fuel_core_types::{
     },
     tai64::Tai64,
 };
-use std::{
-    collections::BTreeMap,
-    num::NonZeroU64,
-    sync::Arc,
-};
+use std::sync::Arc;
 
 pub struct CoinsToSpendIndexIter<'a> {
     pub big_coins_iter: BoxedIter<'a, Result<CoinsToSpendIndexKey, StorageError>>,
@@ -318,10 +314,12 @@ pub trait P2pPort: Send + Sync {
 
 /// Trait for defining how to estimate gas price for future blocks
 pub trait GasPriceEstimate: Send + Sync {
-    /// Configured alternate fee assets and their atomic-unit exchange rates.
-    fn fee_asset_rates(&self) -> &BTreeMap<AssetId, NonZeroU64> {
-        static EMPTY: BTreeMap<AssetId, NonZeroU64> = BTreeMap::new();
-        &EMPTY
+    /// Snapshot of prices for the requested base gas price.
+    fn fee_asset_prices(
+        &self,
+        _base: u64,
+    ) -> fuel_core_types::services::txpool::FeeAssetPrices {
+        Default::default()
     }
 
     /// The worst case scenario for gas price at a given horizon
@@ -433,7 +431,10 @@ pub mod worker {
         + StorageMutate<CoinBalances, Error = StorageError>
         + StorageMutate<MessageBalances, Error = StorageError>
         + StorageMutate<CoinsToSpendIndex, Error = StorageError>
-        + StorageMutate<AssetsInfo, Error = StorageError>
+        + StorageMutate<
+            super::super::storage::assets::FeeAssetObservations,
+            Error = StorageError,
+        > + StorageMutate<AssetsInfo, Error = StorageError>
     {
         fn record_tx_id_owner(
             &mut self,
