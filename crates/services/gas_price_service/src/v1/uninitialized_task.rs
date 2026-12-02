@@ -360,19 +360,22 @@ where
         } = settings.settings(&param_version)?;
         let block_gas_capacity = block_gas_limit.try_into()?;
 
-        let BlockInfo::Block {
-            gas_used,
-            block_bytes,
-            block_fees,
-            ..
-        } = get_block_info(&block, gas_price_factor, block_gas_limit)?
-        else {
-            anyhow::bail!("should not be genesis block");
-        };
-        let fee_wei = u128::from(block_fees).saturating_mul(1_000_000_000);
+        let (block_gas_used, block_bytes, fee_gwei) =
+            match get_block_info(&block, gas_price_factor, block_gas_limit)? {
+                BlockInfo::GenesisBlock => {
+                    Err(anyhow::anyhow!("should not be genesis block"))?
+                }
+                BlockInfo::Block {
+                    gas_used,
+                    block_bytes,
+                    block_fees,
+                    ..
+                } => (gas_used, block_bytes, block_fees),
+            };
+        let fee_wei = u128::from(fee_gwei).saturating_mul(1_000_000_000);
         updater.update_l2_block_data(
             height,
-            gas_used,
+            block_gas_used,
             block_gas_capacity,
             block_bytes,
             fee_wei,

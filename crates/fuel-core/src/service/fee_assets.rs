@@ -29,6 +29,7 @@ pub mod feed;
 struct Target {
     rate: Option<Ratio<u128>>,
     valid_at: Option<RangeInclusive<u64>>,
+    threshold_bps: u32,
     announced: Option<Ratio<u128>>,
     announced_at_zero: Option<Ratio<u128>>,
     last_mint: Option<BlockHeight>,
@@ -39,7 +40,6 @@ impl Target {
         &self,
         observed: Option<FeeRate>,
         time: Tai64,
-        threshold: u32,
     ) -> Option<(Ratio<u128>, bool)> {
         let old = self
             .announced
@@ -49,7 +49,7 @@ impl Target {
             self.valid_at
                 .as_ref()
                 .is_none_or(|span| span.contains(&now))
-                && old.is_none_or(|old| changed(*new, old, threshold))
+                && old.is_none_or(|old| changed(*new, old, self.threshold_bps))
         });
         Some((proposed.or(old)?, proposed.is_some()))
     }
@@ -60,7 +60,6 @@ struct Rates {
     observed: BTreeMap<AssetId, (FeeRate, BlockHeight)>,
     // Followers use published rates. Producers only quote configured assets.
     targets: Option<BTreeMap<AssetId, Target>>,
-    threshold_bps: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -87,16 +86,19 @@ impl FeeAssetRates {
                 })
                 .collect();
             if let Some(feed) = feed {
-                targets
-                    .extend(feed.assets.keys().map(|asset| (*asset, Target::default())));
+                targets.extend(feed.assets.keys().map(|asset| {
+                    (
+                        *asset,
+                        Target {
+                            threshold_bps: feed.threshold_bps,
+                            ..Default::default()
+                        },
+                    )
+                }));
             }
             targets
         });
-        Self(Arc::new(RwLock::new(Rates {
-            observed,
-            targets,
-            threshold_bps: feed.map_or(0, |feed| feed.threshold_bps),
-        })))
+        Self(Arc::new(RwLock::new(Rates { observed, targets })))
     }
 
     pub fn observe(
@@ -109,7 +111,6 @@ impl FeeAssetRates {
             return;
         }
         let mut rates = self.0.write();
-        let threshold = rates.threshold_bps;
         for &(asset, rate) in observations {
             let previous = rates.observed.get(&asset).copied();
             if previous.is_some_and(|(_, h)| h >= height) {
@@ -119,7 +120,7 @@ impl FeeAssetRates {
                 && target.last_mint.is_none_or(|h| h < height)
             {
                 let local = target
-                    .effective(previous.map(|(r, _)| r), time, threshold)
+                    .effective(previous.map(|(r, _)| r), time)
                     .map(|(r, _)| r);
                 if let Some(published) = rate {
                     // Keep the original, unrounded rate while this producer's prices are confirmed.
@@ -159,11 +160,8 @@ impl FeeAssetRates {
             .iter()
             .filter_map(|(id, target)| {
                 let observed = rates.observed.get(id).copied();
-                let (rate, announce) = target.effective(
-                    observed.map(|(r, _)| r),
-                    time,
-                    rates.threshold_bps,
-                )?;
+                let (rate, announce) =
+                    target.effective(observed.map(|(r, _)| r), time)?;
                 let gas_price = price(rate, base)?;
                 let effective = match (NonZeroU64::new(gas_price), NonZeroU64::new(base))
                 {
@@ -235,6 +233,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fixed_rate_changes_apply_even_with_a_feed_threshold() {
+        let fixed = AssetId::from([1; 32]);
+        let market = feed::Asset {
+            feed_asset_id: AssetId::default(),
+            decimals: 9,
+        };
+        let feed = feed::Config {
+            contract_id: Default::default(),
+            base: market.clone(),
+            assets: [(AssetId::from([2; 32]), market)].into(),
+            margin_bps: 2500,
+            threshold_bps: 500,
+            max_age_secs: 300,
+        };
+        let rates = FeeAssetRates::new(
+            true,
+            &[(fixed, 101.try_into().unwrap())].into(),
+            Some(&feed),
+            [(fixed, (FeeRate(100, NonZeroU64::MIN), 1.into()))].into(),
+        );
+        let price = rates.snapshot(1, Tai64::UNIX_EPOCH)[&fixed];
+        assert!(price.announce);
+        assert_eq!(price.gas_price, 101);
+    }
+
+    #[test]
     fn announcements_follow_fresh_targets_across_free_and_overflow_blocks() {
         let asset = AssetId::from([7; 32]);
         let static_rates = [(asset, 2.try_into().unwrap())].into();
@@ -254,8 +278,8 @@ mod tests {
         );
         let set_target = |rate, valid_at| {
             let mut state = rates.0.write();
-            state.threshold_bps = 500;
             let target = state.targets.as_mut().unwrap().get_mut(&asset).unwrap();
+            target.threshold_bps = 500;
             target.rate = Some(rate);
             target.valid_at = Some(valid_at);
         };

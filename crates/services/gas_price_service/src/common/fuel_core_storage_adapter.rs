@@ -182,7 +182,7 @@ pub fn get_block_info(
         height: (*block.header().height()).into(),
         gas_used: used_gas,
         block_gas_capacity: block_gas_limit,
-        block_bytes: Postcard::encode(block).len() as u64,
+        block_bytes: block_bytes(block),
         block_fees: fee,
         gas_price,
     };
@@ -207,6 +207,12 @@ pub(crate) fn mint_values(block: &Block<Transaction>) -> GasPriceResult<(u64, u6
         ))
     });
     Ok((fees, price))
+}
+
+// TODO: Don't take a direct dependency on `Postcard` as it's not guaranteed to be the encoding format
+// https://github.com/FuelLabs/fuel-core/issues/2443
+pub(crate) fn block_bytes(block: &Block<Transaction>) -> u64 {
+    Postcard::encode(block).len() as u64
 }
 
 fn block_used_gas(
@@ -252,5 +258,13 @@ mod fee_tests {
         assert_eq!(mint_values(&block).unwrap(), (17, 0));
         *block.transactions_mut() = vec![mint(1, u64::MAX, 1), mint(0, 1, u64::MAX)];
         assert_eq!(mint_values(&block).unwrap(), (u64::MAX, u64::MAX));
+        assert!(matches!(
+            get_block_info(&block, 1_000_000_000, 100).unwrap(),
+            BlockInfo::Block {
+                gas_used: 100,
+                block_fees: u64::MAX,
+                ..
+            }
+        ));
     }
 }
