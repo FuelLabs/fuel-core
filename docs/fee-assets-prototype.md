@@ -1,10 +1,10 @@
-# Fee assets prototype
+# Fee assets
 
 This local network lets a wallet with only FUEL fund and sign a Script transaction. The signed `FeeAsset` policy selects a Change output. Its asset pays the gas charge and tip. Successful and reverted scripts return the unspent balance to that output. A validator gets each asset's inclusion price from the block's trailing Mint transactions.
 
 ## Run it
 
-Cargo fetches the pinned [Fuel VM prototype](https://github.com/FuelLabs/fuel-vm/pull/1029). Install the `wasm32-unknown-unknown` Rust target for the node build. Run these commands from `fuel-core`.
+Cargo fetches the pinned [Fuel VM implementation](https://github.com/FuelLabs/fuel-vm/pull/1029). Install the `wasm32-unknown-unknown` Rust target for the node build. Run these commands from `fuel-core`.
 
 ```sh
 cargo test -p fuel-core --lib mixed_fee_assets_replay_and_refund
@@ -15,18 +15,37 @@ The first test produces one block containing an ETH payment, a successful FUEL p
 
 Set `FUEL_ALWAYS_USE_WASM=1` when running the second command to exercise the embedded WebAssembly executor. The integration test `da_compression_restores_both_mint_pointers_and_block_id` checks the same block-ID property after a two-Mint DA round trip.
 
-For your own local network, set the shell variable `FUEL_ASSET_ID` to the canonical FUEL ID for your network, run `fuel-core run --fee-asset-rate "${FUEL_ASSET_ID}=5"` and fund the signing address with that asset in genesis or with a transfer. The flag is repeatable. Here, 5 means five atomic units of the fee asset per atomic unit of the base asset. The test fixture uses a synthetic asset ID. The prototype activates at local STF version 35.
+For your own local network, set the shell variable `FUEL_ASSET_ID` to the canonical FUEL ID for your network, run `fuel-core run --fee-asset-rate "${FUEL_ASSET_ID}=5"` and fund the signing address with that asset in genesis or with a transfer. The flag is repeatable. Here, 5 means five atomic units of the fee asset per atomic unit of the base asset. The test fixture uses a synthetic asset ID. The feature activates at STF 35. With on-demand block production, produce one positive-base-price block to publish the first quote.
 
 After inclusion, both `SuccessStatus` and `FailureStatus` expose `totalFee`, the exact amount charged including the tip, in the smallest units of `feeAssetId`. Wallets display it with that asset's decimals and symbol. Without a `FeeAsset` policy the denomination is the chain's base asset.
 
-To inspect the next-block quote, send this query to the producer's GraphQL endpoint.
+Producer and follower RPCs expose the rates published on chain. The two rate fields are the fee asset gas price and base gas price from the most recent positive-base-price Mint pair. Their quotient is the exchange rate.
 
 ```graphql
 {
   estimateGasPrice(blockHorizon: "1") { gasPrice }
-  feeAssetQuotes(blockHorizon: "1") { assetId rate gasPrice }
+  feeAssetQuotes(blockHorizon: "1") { assetId rateNumerator rateDenominator gasPrice announcementHeight }
 }
 ```
+
+## Testnet producer settings
+
+Pass the following JSON file to `fuel-core run --fee-asset-price-feed <path>` to price canonical testnet FUEL using the O2 testnet proxy. The base asset comes from the chain's consensus parameters. The feed IDs below are the testnet faucet markets with live records. The key in `assets` is the canonical token the wallet spends.
+
+```json
+{
+  "contract_id": "0x7ab771b983bec88a0f7296f55d67e033cdfd40d114fe0f26f3bf1534cfbabf35",
+  "base": { "feed_asset_id": "0xd2ccde1c40aa576196b1f868671d60dc59d604c2e463ac483686d14ccd4b38c8", "decimals": 9 },
+  "assets": {
+    "0x324d0c35a4299ef88138a656d5272c5a3a9ccde2630ae055dacaf9d13443d53b": {
+      "feed_asset_id": "0x43eebd58e837c2e8fa94f1b2db1268175c551b5b1bf41a59fafc4f2c69ab7dc2",
+      "decimals": 9
+    }
+  }
+}
+```
+
+The defaults are `margin_bps = 2500`, `threshold_bps = 500` and `max_age_secs = 300`. The producer reads both sides of the market in one local dry run. A first rate or a change above the threshold schedules a Mint, including in an otherwise empty block. Stale data holds the last published rate. A follower recovers rates from imported blocks and needs no feed settings. A quote's announcement height lets the wallet check when that asset was last priced on chain. A producer withdrawal has no explicit on-chain signal in this design.
 
 ## Decisions to revisit
 
@@ -37,9 +56,3 @@ To inspect the next-block quote, send this query to the producer's GraphQL endpo
 | P3–P7, G2 | A Mint records an inclusion price. A zero base price makes its exchange rate unrecoverable. A block with no FUEL payments also gives a follower no signal that the producer stopped accepting FUEL. Consider an explicit announcement with an exact rate and expiry or withdrawal, and keep historical settlement prices in Mints. Independent per-asset gas prices would still need a rule for comparing tips and valuing block revenue. |
 | T3, T4, block revenue | For fractional rates, specify rounding for prices and tip comparisons. The gas-price service values each asset's Mint at the block's prices, rounding down in base units. The importer metric values each transaction fee separately, so rounding can give it a different total. Both assign zero base value to an asset with zero gas price and clamp overflow to `u64::MAX`. |
 | B1, B9 | Each additional Mint consumes a transaction index and encoded bytes, including an announcement for an unused asset. The producer conservatively reserves an index per configured asset. Reserving only on first use could reclaim capacity in full blocks. Specify whether supplemental Mint bytes count toward the existing chargeable-transaction byte limit. |
-
-## Boundaries of this milestone
-
-The rate source is static and supports positive integer multipliers. The executor can produce and validate an explicit zero-amount announcement. Automatic announcements on first use of a rate or on rate changes, persistent announcement lookup for follower RPCs, the O2 read-only feed, decimal and margin handling, staleness rules and an upgrade rehearsal remain open. The static quote endpoint returns the locally configured supplemental assets and horizon prices. Exact asset and amount are available on finalized GraphQL statuses. Networks with existing clients also need the compatibility work for typed queries, protobuf exporters and downstream consumers described by the draft.
-
-Earlier builds of this prototype stored FUEL-paid transaction statuses in base units. Use a fresh local chain with this build when testing historical FUEL fees. Existing ETH-paid statuses already contain the exact amount.

@@ -53,6 +53,7 @@ use fuel_core_types::{
             StorageReadReplayEvent,
             UncommittedResult,
         },
+        txpool::FeeAssetPrices,
     },
     tai64::Tai64,
 };
@@ -218,12 +219,26 @@ where
     GasPriceProvider: GasPriceProviderConstraint,
     ChainStateProvider: ChainStateInfoProvider,
 {
+    fn fee_asset_prices(
+        &self,
+        header: &PartialBlockHeader,
+        gas_price: u64,
+    ) -> FeeAssetPrices {
+        if header.state_transition_bytecode_version
+            < fuel_core_types::blockchain::header::FEE_ASSET_STATE_TRANSITION_VERSION
+        {
+            return Default::default();
+        }
+        self.gas_price_provider
+            .fee_asset_prices(gas_price, *header.time())
+    }
+
     /// Produces and execute block for the specified height.
     async fn produce_and_execute<TxSource, F, Deadline>(
         &self,
         height: BlockHeight,
         block_time: Tai64,
-        tx_source: impl FnOnce(u64, BlockHeight) -> F,
+        tx_source: impl FnOnce(u64, BlockHeight, Arc<FeeAssetPrices>) -> F,
         deadline: Deadline,
     ) -> anyhow::Result<UncommittedResult<Changes>>
     where
@@ -263,16 +278,14 @@ where
             .into());
         }
 
-        let source = tx_source(gas_price, next_height).await?;
         let header = self
             .new_header_with_new_da_height(block_time, &view)
             .await?;
 
+        let prices = Arc::new(self.fee_asset_prices(&header, gas_price));
+        let source = tx_source(gas_price, next_height, prices.clone()).await?;
         let component = Components {
-            fee_asset_gas_prices: self.config.fee_asset_gas_prices(
-                header.state_transition_bytecode_version,
-                gas_price,
-            ),
+            fee_asset_gas_prices: mint_prices(&prices),
             header_to_produce: header,
             transactions_source: source,
             coinbase_recipient: self.config.coinbase_recipient.unwrap_or_default(),
@@ -333,7 +346,7 @@ where
         self.produce_and_execute::<TxSource, _, Deadline>(
             height,
             block_time,
-            |gas_price, height| self.txpool.get_source(gas_price, height),
+            |gas_price, height, prices| self.txpool.get_source(gas_price, height, prices),
             deadline,
         )
         .await
@@ -359,7 +372,7 @@ where
         self.produce_and_execute(
             height,
             block_time,
-            |_, _| async { Ok(transactions) },
+            |_, _, _| async { Ok(transactions) },
             (),
         )
         .await
@@ -420,10 +433,7 @@ where
         // It is deterministic from the result perspective, plus it is more performant
         // because we don't need to wait for the relayer to sync.
         let component = Components {
-            fee_asset_gas_prices: self.config.fee_asset_gas_prices(
-                header.state_transition_bytecode_version,
-                gas_price,
-            ),
+            fee_asset_gas_prices: mint_prices(&self.fee_asset_prices(&header, gas_price)),
             header_to_produce: header,
             transactions_source: transactions.clone(),
             coinbase_recipient: self.config.coinbase_recipient.unwrap_or_default(),
@@ -473,6 +483,23 @@ where
         })
         .await
     }
+}
+
+fn mint_prices(
+    prices: &FeeAssetPrices,
+) -> std::collections::BTreeMap<fuel_core_types::fuel_tx::AssetId, FeeAssetGasPrice> {
+    prices
+        .iter()
+        .map(|(asset, p)| {
+            (
+                *asset,
+                FeeAssetGasPrice {
+                    gas_price: p.gas_price,
+                    announce: p.announce,
+                },
+            )
+        })
+        .collect()
 }
 
 pub const NO_NEW_DA_HEIGHT_FOUND: &str = "No new da_height found";

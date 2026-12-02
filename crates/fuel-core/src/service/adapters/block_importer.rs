@@ -62,7 +62,8 @@ use itertools::Itertools;
 use std::sync::Arc;
 
 impl BlockImporterAdapter {
-    pub fn new(
+    pub(crate) fn new(
+        fee_asset_rates: crate::service::fee_assets::FeeAssetRates,
         chain_id: ChainId,
         config: Config,
         database: Database,
@@ -74,6 +75,7 @@ impl BlockImporterAdapter {
         Self {
             block_importer: Arc::new(importer),
             database: database_for_height,
+            fee_asset_rates,
         }
     }
 

@@ -389,9 +389,11 @@ type FailureStatus {
 type FeeAssetQuote {
 	assetId: AssetId!
 	"""
-	Fee asset atomic units per base asset atomic unit (static rate source).
+	Published asset and base gas prices form the exact announced exchange rate.
 	"""
-	rate: U64!
+	rateNumerator: U64!
+	rateDenominator: U64!
+	announcementHeight: U32!
 	gasPrice: U64!
 }
 

@@ -455,9 +455,9 @@ impl TxQuery {
         } else {
             let provider = ctx.data_unchecked::<GasPriceProvider>();
             provider
-                .fee_asset_rates()
+                .fee_asset_prices(base_gas_price)
                 .get(&fee_asset_id)
-                .and_then(|rate| base_gas_price.checked_mul(rate.get()))
+                .and_then(|price| price.observed.map(|_| price.gas_price))
                 .ok_or_else(|| {
                     anyhow::anyhow!("No fee quote available for {fee_asset_id}")
                 })?

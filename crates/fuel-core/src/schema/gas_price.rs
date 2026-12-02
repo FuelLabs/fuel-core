@@ -86,8 +86,10 @@ pub struct EstimateGasPriceQuery {}
 #[derive(SimpleObject)]
 struct FeeAssetQuote {
     asset_id: AssetId,
-    /// Fee asset atomic units per base asset atomic unit (static rate source).
-    rate: U64,
+    /// Published asset and base gas prices form the exact announced exchange rate.
+    rate_numerator: U64,
+    rate_denominator: U64,
+    announcement_height: U32,
     gas_price: U64,
 }
 
@@ -110,13 +112,16 @@ impl EstimateGasPriceQuery {
             ctx.estimate_gas_price(Some(block_horizon.unwrap_or(U32(1)).0))?;
         Ok(ctx
             .data_unchecked::<GasPriceProvider>()
-            .fee_asset_rates()
+            .fee_asset_prices(base_price)
             .iter()
-            .filter_map(|(asset, rate)| {
+            .filter_map(|(asset, price)| {
+                let (rate, height) = price.observed?;
                 Some(FeeAssetQuote {
                     asset_id: (*asset).into(),
-                    rate: rate.get().into(),
-                    gas_price: base_price.checked_mul(rate.get())?.into(),
+                    rate_numerator: rate.0.into(),
+                    rate_denominator: rate.1.get().into(),
+                    announcement_height: U32(height.into()),
+                    gas_price: price.gas_price.into(),
                 })
             })
             .collect())

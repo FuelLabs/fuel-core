@@ -1,4 +1,5 @@
 use self::indexation::error::IndexationError;
+use crate::service::fee_assets::FeeAssetRates;
 
 use super::{
     block_height_subscription,
@@ -122,6 +123,7 @@ pub(crate) struct Context<'a, TxStatusManager, BlockImporter, OnChain, OffChain>
     pub(crate) off_chain_database: OffChain,
     pub(crate) continue_on_error: bool,
     pub(crate) block_subscriptions_queue: usize,
+    pub(crate) fee_asset_rates: FeeAssetRates,
     pub(crate) consensus_parameters: &'a ConsensusParameters,
 }
 
@@ -140,6 +142,7 @@ pub struct InitializeTask<TxStatusManager, BlockImporter, OnChain, OffChain> {
 
 #[derive(Clone)]
 pub struct SharedState {
+    fee_asset_rates: FeeAssetRates,
     pub block_height_subscription_handler: block_height_subscription::Handler,
     pub block_subscription: tokio::sync::broadcast::Sender<Arc<Vec<u8>>>,
 }
@@ -212,7 +215,20 @@ where
             &self.base_asset_id,
         )?;
 
+        let observations = crate::service::fee_assets::observations(block);
+        for (asset, rate) in &observations {
+            if let Some(rate) = rate {
+                transaction
+                    .storage_as_mut::<super::storage::assets::FeeAssetObservations>()
+                    .insert(asset, &(*rate, *height))?;
+            }
+        }
         transaction.commit()?;
+        self.shared_state.fee_asset_rates.observe(
+            &observations,
+            *height,
+            block.header().time(),
+        );
 
         for status in result.tx_status.iter() {
             let tx_id = status.id;
@@ -982,6 +998,7 @@ where
         off_chain_database,
         continue_on_error,
         block_subscriptions_queue,
+        fee_asset_rates,
         consensus_parameters,
     } = context;
 
@@ -989,6 +1006,7 @@ where
     let block_height_subscription_handler =
         block_height_subscription::Handler::new(off_chain_block_height);
     let shared_state = SharedState {
+        fee_asset_rates,
         block_height_subscription_handler,
         block_subscription: tokio::sync::broadcast::channel(block_subscriptions_queue).0,
     };

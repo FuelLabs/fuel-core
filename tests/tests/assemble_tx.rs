@@ -84,7 +84,10 @@ async fn assemble_and_submit_with_only_fee_asset_coins(
     let mut config = Config::local_node_with_state_config(state);
     config.utxo_validation = true;
     config.txpool.utxo_validation = true;
-    config.gas_price_config.starting_exec_gas_price = starting_price;
+    config.gas_price_config.starting_exec_gas_price = starting_price.max(1);
+    if starting_price == 0 {
+        config.gas_price_config.exec_gas_price_change_percent = 100;
+    }
     config.gas_price_config.min_exec_gas_price = starting_price;
     config
         .block_producer
@@ -92,10 +95,12 @@ async fn assemble_and_submit_with_only_fee_asset_coins(
         .insert(fuel, 5.try_into().unwrap());
     let node = FuelService::new_node(config).await.unwrap();
     let client = FuelClient::from(node.bound_address);
+    let announcement = client.produce_blocks(1, None).await.unwrap();
+    node.await_gas_price_synced().await.unwrap();
     let graphql = async |query: String| {
         let response: serde_json::Value = reqwest::Client::new()
             .post(format!("http://{}/v1/graphql", node.bound_address))
-            .json(&serde_json::json!({ "query": query }))
+            .json(&serde_json::json!({ "query": query, "extensions": { "required_fuel_block_height": u32::from(announcement) } }))
             .send()
             .await
             .unwrap()
@@ -105,15 +110,11 @@ async fn assemble_and_submit_with_only_fee_asset_coins(
         assert!(response.get("errors").is_none(), "{response}");
         response["data"].clone()
     };
-    let data = graphql(r#"{ feeAssetQuotes { gasPrice rate } estimateGasPrice(blockHorizon: "1") { gasPrice } }"#.into()).await;
-    let quote = &data["feeAssetQuotes"][0];
-    assert_eq!(quote["rate"], "5");
-    let base_price: u64 = data["estimateGasPrice"]["gasPrice"]
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap();
-    assert_eq!(quote["gasPrice"], (5 * base_price).to_string());
+    let quote = client.fee_asset_quotes(1).await.unwrap().pop().unwrap();
+    let base_price = client.estimate_gas_price(1).await.unwrap().gas_price.0;
+    assert_eq!(quote.rate_numerator.0, 5 * quote.rate_denominator.0);
+    assert_eq!(quote.announcement_height.0, u32::from(announcement));
+    assert_eq!(quote.gas_price.0, 5 * base_price);
 
     let script = TransactionBuilder::script(instruction.to_bytes().to_vec(), vec![])
         .tip(tip)
@@ -144,6 +145,133 @@ async fn assemble_and_submit_with_only_fee_asset_coins(
     assert_eq!(finalized["__typename"], expected_status);
     assert_eq!(finalized["feeAssetId"], format!("{fuel:#x}"));
     assert_eq!(finalized["totalFee"], paid.to_string());
+}
+
+#[tokio::test]
+async fn fee_asset_quote_from_live_feed_persists_on_a_follower() {
+    use fuel_core::service::{
+        config::Trigger,
+        fee_assets::feed,
+    };
+    use fuel_core_types::{
+        signer::SignMode,
+        tai64::Tai64,
+    };
+    use std::time::Duration;
+
+    let fuel = AssetId::new([42; 32]);
+    let contract = ContractId::new([17; 32]);
+    let now: u64 = Tai64::now().to_unix().try_into().unwrap();
+    let mut response = Vec::from(2u64.to_be_bytes());
+    for (bid, ask) in [(8u128, 10u128), (3, 4)] {
+        response.extend(1u64.to_be_bytes());
+        response.extend(bid.to_be_bytes());
+        response.extend(ask.to_be_bytes());
+        response.push(9);
+        response.extend(now.to_be_bytes());
+    }
+    let mut code: Vec<u8> = [
+        op::addi(0x10, RegId::IS, 12),
+        op::movi(0x11, response.len() as u32),
+        op::retd(0x10, 0x11),
+    ]
+    .into_iter()
+    .collect();
+    code.extend(response);
+    code.resize(code.len().next_multiple_of(4), 0);
+    let mut state = StateConfig::local_testnet();
+    state.contracts.push(ContractConfig {
+        contract_id: contract,
+        code,
+        ..Default::default()
+    });
+    let mut config = Config::local_node_with_state_config(state);
+    config.gas_price_config.starting_exec_gas_price = 3;
+    config.gas_price_config.min_exec_gas_price = 3;
+    config.gas_price_config.exec_gas_price_change_percent = 0;
+    config.fee_asset_feed = Some(feed::Config {
+        contract_id: contract,
+        base: feed::Asset {
+            feed_asset_id: AssetId::new([1; 32]),
+            decimals: 9,
+        },
+        assets: [(
+            fuel,
+            feed::Asset {
+                feed_asset_id: AssetId::new([2; 32]),
+                decimals: 9,
+            },
+        )]
+        .into(),
+        margin_bps: 2500,
+        threshold_bps: 500,
+        max_age_secs: 300,
+    });
+    let node = FuelService::new_node(config.clone()).await.unwrap();
+    let client = FuelClient::from(node.bound_address);
+    assert!(client.fee_asset_quotes(1).await.unwrap().is_empty());
+    // ceil(3 * ask(base) / bid(fee) * 1.25) = 13, with no paying transaction.
+    let (height, published) = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let height = client.produce_blocks(1, None).await.unwrap();
+            let rows = client.fee_asset_quotes(1).await.unwrap();
+            if let Some(quote) = rows.first() {
+                break (height, quote.clone());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(published.rate_numerator.0, 13);
+    assert_eq!(published.rate_denominator.0, 3);
+    assert_eq!(published.announcement_height.0, u32::from(height));
+    let next = client.produce_blocks(1, None).await.unwrap();
+    assert_eq!(
+        client.fee_asset_quotes(1).await.unwrap()[0]
+            .announcement_height
+            .0,
+        u32::from(height)
+    );
+
+    use fuel_core_storage::transactional::AtomicView;
+    config.block_production = Trigger::Never;
+    config.consensus_signer = SignMode::Unavailable;
+    config.fee_asset_feed = None;
+    let follower = FuelService::new_node(config.clone()).await.unwrap();
+    let view = node.shared.database.on_chain().latest_view().unwrap();
+    for h in 1..=u32::from(next) {
+        let block = view.get_sealed_block_by_height(&h.into()).unwrap().unwrap();
+        follower
+            .shared
+            .block_importer
+            .execute_and_commit(block)
+            .await
+            .unwrap();
+    }
+    let mut rpc = FuelClient::from(follower.bound_address);
+    rpc.with_required_fuel_block_height(Some(next));
+    assert_eq!(
+        rpc.fee_asset_quotes(1).await.unwrap()[0].rate_numerator.0,
+        13
+    );
+    let database = follower.shared.database.clone();
+    follower
+        .send_stop_signal_and_await_shutdown()
+        .await
+        .unwrap();
+    let follower = FuelService::from_combined_database(database, config)
+        .await
+        .unwrap();
+    let mut client = FuelClient::from(follower.bound_address);
+    client.with_required_fuel_block_height(Some(next));
+    let recovered = client.fee_asset_quotes(1).await.unwrap().pop().unwrap();
+    assert_eq!(AssetId::from(recovered.asset_id), fuel);
+    assert_eq!(recovered.gas_price.0, published.gas_price.0);
+    assert_eq!(
+        recovered.announcement_height.0,
+        published.announcement_height.0
+    );
 }
 
 #[tokio::test]

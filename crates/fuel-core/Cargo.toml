@@ -95,6 +95,9 @@ itertools = { workspace = true }
 libc = { version = "0.2.177" }
 mockall = { workspace = true, optional = true }
 num_cpus = { version = "1.16.0", optional = true }
+num-rational = { workspace = true }
+num-traits = "0.2"
+primitive-types = { workspace = true }
 parking_lot = { workspace = true }
 postcard = { workspace = true }
 rand = { workspace = true }

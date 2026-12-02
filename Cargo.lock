@@ -4074,7 +4074,7 @@ dependencies = [
 [[package]]
 name = "fuel-asm"
 version = "0.66.4"
-source = "git+https://github.com/FuelLabs/fuel-vm?rev=431d5fd05110dc89482abe2dc31bdc562964756b#431d5fd05110dc89482abe2dc31bdc562964756b"
+source = "git+https://github.com/FuelLabs/fuel-vm?rev=7c5ca2fe308781f3fad5704f999e33a69bc66f5d#7c5ca2fe308781f3fad5704f999e33a69bc66f5d"
 dependencies = [
  "bitflags 2.11.0",
  "fuel-types 0.66.4",
@@ -4085,7 +4085,7 @@ dependencies = [
 [[package]]
 name = "fuel-compression"
 version = "0.66.4"
-source = "git+https://github.com/FuelLabs/fuel-vm?rev=431d5fd05110dc89482abe2dc31bdc562964756b#431d5fd05110dc89482abe2dc31bdc562964756b"
+source = "git+https://github.com/FuelLabs/fuel-vm?rev=7c5ca2fe308781f3fad5704f999e33a69bc66f5d#7c5ca2fe308781f3fad5704f999e33a69bc66f5d"
 dependencies = [
  "fuel-derive 0.66.4",
  "fuel-types 0.66.4",
@@ -4139,9 +4139,12 @@ dependencies = [
  "itertools 0.14.0",
  "libc",
  "mockall",
+ "num-rational",
+ "num-traits",
  "num_cpus",
  "parking_lot",
  "postcard",
+ "primitive-types",
  "proptest",
  "rand 0.8.6",
  "redis 1.2.0",
@@ -5025,7 +5028,7 @@ dependencies = [
 [[package]]
 name = "fuel-crypto"
 version = "0.66.4"
-source = "git+https://github.com/FuelLabs/fuel-vm?rev=431d5fd05110dc89482abe2dc31bdc562964756b#431d5fd05110dc89482abe2dc31bdc562964756b"
+source = "git+https://github.com/FuelLabs/fuel-vm?rev=7c5ca2fe308781f3fad5704f999e33a69bc66f5d#7c5ca2fe308781f3fad5704f999e33a69bc66f5d"
 dependencies = [
  "base64ct",
  "coins-bip32",
@@ -5057,7 +5060,7 @@ dependencies = [
 [[package]]
 name = "fuel-derive"
 version = "0.66.4"
-source = "git+https://github.com/FuelLabs/fuel-vm?rev=431d5fd05110dc89482abe2dc31bdc562964756b#431d5fd05110dc89482abe2dc31bdc562964756b"
+source = "git+https://github.com/FuelLabs/fuel-vm?rev=7c5ca2fe308781f3fad5704f999e33a69bc66f5d#7c5ca2fe308781f3fad5704f999e33a69bc66f5d"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -5094,7 +5097,7 @@ dependencies = [
 [[package]]
 name = "fuel-merkle"
 version = "0.66.4"
-source = "git+https://github.com/FuelLabs/fuel-vm?rev=431d5fd05110dc89482abe2dc31bdc562964756b#431d5fd05110dc89482abe2dc31bdc562964756b"
+source = "git+https://github.com/FuelLabs/fuel-vm?rev=7c5ca2fe308781f3fad5704f999e33a69bc66f5d#7c5ca2fe308781f3fad5704f999e33a69bc66f5d"
 dependencies = [
  "derive_more 0.99.20",
  "digest 0.10.7",
@@ -5114,7 +5117,7 @@ checksum = "4c1b711f28553ddc5f3546711bd220e144ce4c1af7d9e9a1f70b2f20d9f5b791"
 [[package]]
 name = "fuel-storage"
 version = "0.66.4"
-source = "git+https://github.com/FuelLabs/fuel-vm?rev=431d5fd05110dc89482abe2dc31bdc562964756b#431d5fd05110dc89482abe2dc31bdc562964756b"
+source = "git+https://github.com/FuelLabs/fuel-vm?rev=7c5ca2fe308781f3fad5704f999e33a69bc66f5d#7c5ca2fe308781f3fad5704f999e33a69bc66f5d"
 
 [[package]]
 name = "fuel-tx"
@@ -5141,7 +5144,7 @@ dependencies = [
 [[package]]
 name = "fuel-tx"
 version = "0.66.4"
-source = "git+https://github.com/FuelLabs/fuel-vm?rev=431d5fd05110dc89482abe2dc31bdc562964756b#431d5fd05110dc89482abe2dc31bdc562964756b"
+source = "git+https://github.com/FuelLabs/fuel-vm?rev=7c5ca2fe308781f3fad5704f999e33a69bc66f5d#7c5ca2fe308781f3fad5704f999e33a69bc66f5d"
 dependencies = [
  "bitflags 2.11.0",
  "derive_more 1.0.0",
@@ -5174,7 +5177,7 @@ dependencies = [
 [[package]]
 name = "fuel-types"
 version = "0.66.4"
-source = "git+https://github.com/FuelLabs/fuel-vm?rev=431d5fd05110dc89482abe2dc31bdc562964756b#431d5fd05110dc89482abe2dc31bdc562964756b"
+source = "git+https://github.com/FuelLabs/fuel-vm?rev=7c5ca2fe308781f3fad5704f999e33a69bc66f5d#7c5ca2fe308781f3fad5704f999e33a69bc66f5d"
 dependencies = [
  "educe",
  "fuel-derive 0.66.4",
@@ -5217,7 +5220,7 @@ dependencies = [
 [[package]]
 name = "fuel-vm"
 version = "0.66.4"
-source = "git+https://github.com/FuelLabs/fuel-vm?rev=431d5fd05110dc89482abe2dc31bdc562964756b#431d5fd05110dc89482abe2dc31bdc562964756b"
+source = "git+https://github.com/FuelLabs/fuel-vm?rev=7c5ca2fe308781f3fad5704f999e33a69bc66f5d#7c5ca2fe308781f3fad5704f999e33a69bc66f5d"
 dependencies = [
  "anyhow",
  "async-trait",
