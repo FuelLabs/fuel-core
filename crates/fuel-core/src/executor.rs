@@ -512,7 +512,7 @@ mod tests {
                     index == 2
                 );
                 let fee = status.total_gas() * price + TIP;
-                assert_eq!(*status.total_fee(), fee * 2 / price);
+                assert_eq!(*status.total_fee(), fee);
                 assert!(fee < CAP);
                 let script = block.transactions()[index].as_script().unwrap();
                 assert_eq!(

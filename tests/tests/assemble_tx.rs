@@ -30,6 +30,7 @@ use fuel_core_types::{
     blockchain::transaction::TransactionExt,
     fuel_asm::{
         GTFArgs,
+        Instruction,
         RegId,
         op,
     },
@@ -62,10 +63,16 @@ use test_helpers::{
     default_signing_wallet,
 };
 
-#[test_case::test_case(1000; "paid")]
-#[test_case::test_case(0; "free")]
+#[test_case::test_case(1000, 0, op::ret(1), "SuccessStatus"; "paid")]
+#[test_case::test_case(0, 0, op::ret(1), "SuccessStatus"; "free")]
+#[test_case::test_case(0, 7, op::rvrt(1), "FailureStatus"; "tip_on_revert")]
 #[tokio::test]
-async fn assemble_and_submit_with_only_fee_asset_coins(starting_price: u64) {
+async fn assemble_and_submit_with_only_fee_asset_coins(
+    starting_price: u64,
+    tip: u64,
+    instruction: Instruction,
+    expected_status: &str,
+) {
     let fuel = AssetId::from([42; 32]);
     let wallet = default_signing_wallet();
     let owner = wallet.owner();
@@ -108,7 +115,8 @@ async fn assemble_and_submit_with_only_fee_asset_coins(starting_price: u64) {
         .unwrap();
     assert_eq!(quote["gasPrice"], (5 * base_price).to_string());
 
-    let script = TransactionBuilder::script(op::ret(1).to_bytes().to_vec(), vec![])
+    let script = TransactionBuilder::script(instruction.to_bytes().to_vec(), vec![])
+        .tip(tip)
         .fee_asset(0)
         .add_output(Output::change(owner, 0, fuel))
         .finalize_as_transaction();
@@ -117,19 +125,25 @@ async fn assemble_and_submit_with_only_fee_asset_coins(starting_price: u64) {
         .await
         .unwrap();
     let id = client.submit(&tx).await.unwrap();
-    let status = client.await_transaction_commit(&id).await.unwrap();
-    assert!(
-        matches!(status, TransactionStatus::Success { .. }),
-        "{status:?}"
-    );
+    client.await_transaction_commit(&id).await.unwrap();
     let paid =
         u128::from(starting_balance) - client.balance(&owner, Some(&fuel)).await.unwrap();
-    assert_eq!(paid > 0, starting_price > 0);
-    let data = graphql(format!(r#"{{ transaction(id: "{id:#x}") {{ status {{ ... on SuccessStatus {{ feeAssetId feeInAsset totalFee }} }} }} }}"#)).await;
+    if starting_price == 0 {
+        assert_eq!(paid, u128::from(tip));
+    } else {
+        assert!(paid > u128::from(tip));
+    }
+    let data = graphql(format!(
+        r#"{{ transaction(id: "{id:#x}") {{ status {{
+            __typename
+            ... on {expected_status} {{ feeAssetId totalFee }}
+        }} }} }}"#
+    ))
+    .await;
     let finalized = &data["transaction"]["status"];
+    assert_eq!(finalized["__typename"], expected_status);
     assert_eq!(finalized["feeAssetId"], format!("{fuel:#x}"));
-    assert_eq!(finalized["feeInAsset"], paid.to_string());
-    assert_eq!(finalized["totalFee"], (paid / 5).to_string());
+    assert_eq!(finalized["totalFee"], paid.to_string());
 }
 
 #[tokio::test]

@@ -376,15 +376,14 @@ type FailureStatus {
 	programState: ProgramState
 	receipts: [Receipt!]!
 	totalGas: U64!
+	"""
+	Exact fee paid in the smallest units of feeAssetId, including the tip.
+	"""
 	totalFee: U64!
 	"""
 	Asset in which the transaction paid its fee.
 	"""
 	feeAssetId: AssetId!
-	"""
-	Exact fee in the smallest units of the fee asset.
-	"""
-	feeInAsset: U64!
 }
 
 type FeeAssetQuote {
@@ -1406,15 +1405,14 @@ type SuccessStatus {
 	programState: ProgramState
 	receipts: [Receipt!]!
 	totalGas: U64!
+	"""
+	Exact fee paid in the smallest units of feeAssetId, including the tip.
+	"""
 	totalFee: U64!
 	"""
 	Asset in which the transaction paid its fee.
 	"""
 	feeAssetId: AssetId!
-	"""
-	Exact fee in the smallest units of the fee asset.
-	"""
-	feeInAsset: U64!
 }
 
 scalar Tai64Timestamp
