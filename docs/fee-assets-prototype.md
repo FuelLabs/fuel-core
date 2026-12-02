@@ -32,7 +32,7 @@ To inspect the next-block quote, send this query to the producer's GraphQL endpo
 
 | Draft rules | Candidate change and tradeoff |
 | --- | --- |
-| V2, V5 | Keep the existing word encoding. Narrowing the index to `u8` saves zero wire bytes and restricts which output a wallet can select. The output-count check already bounds the index to `u16` in a valid transaction. Keeping the width check also rejects an invalid value when validating policies in isolation. |
+| V2 | The output index retains its word encoding. Narrowing it to `u8` saves zero wire bytes and restricts which output a wallet can select. Transaction validation checks the index against the available outputs. |
 | §3.2, fee asset lookup | A program checks the FeeAsset policy bit. If set, it reads the Change output index with `GTF PolicyFeeAsset` and the asset ID with `GTF OutputCoinAssetId`. Otherwise it reads `GM BaseAssetId`. |
 | P3–P7, G2 | A Mint records an inclusion price. A zero base price makes its exchange rate unrecoverable. A block with no FUEL payments also gives a follower no signal that the producer stopped accepting FUEL. Consider an explicit announcement with an exact rate and expiry or withdrawal, and keep historical settlement prices in Mints. Independent per-asset gas prices would still need a rule for comparing tips and valuing block revenue. |
 | T3, T4, block revenue | For fractional rates, specify rounding for prices and tip comparisons. The gas-price service values each asset's Mint at the block's prices, rounding down in base units. The importer metric values each transaction fee separately, so rounding can give it a different total. Both assign zero base value to an asset with zero gas price and clamp overflow to `u64::MAX`. |
