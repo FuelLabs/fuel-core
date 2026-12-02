@@ -216,7 +216,7 @@ pub enum TransactionExecutionResult {
         receipts: Arc<Vec<Receipt>>,
         /// The total gas used by the transaction.
         total_gas: u64,
-        /// The base-asset reporting value of the fee paid by the transaction.
+        /// The exact fee paid in the smallest units of the transaction's fee asset.
         total_fee: u64,
     },
     /// The execution of the transaction failed.
@@ -227,7 +227,7 @@ pub enum TransactionExecutionResult {
         receipts: Arc<Vec<Receipt>>,
         /// The total gas used by the transaction.
         total_gas: u64,
-        /// The base-asset reporting value of the fee paid by the transaction.
+        /// The exact fee paid in the smallest units of the transaction's fee asset.
         total_fee: u64,
     },
 }

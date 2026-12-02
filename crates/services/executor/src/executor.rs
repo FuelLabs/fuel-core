@@ -1587,7 +1587,6 @@ where
             execution_data,
             receipts,
             gas_price,
-            base_gas_price,
             fee_asset,
             reverted,
             state,
@@ -1766,13 +1765,12 @@ where
         execution_data: &mut ExecutionData,
         receipts: Arc<Vec<Receipt>>,
         gas_price: Word,
-        base_gas_price: Word,
         fee_asset: AssetId,
         reverted: bool,
         state: ProgramState,
         tx_id: TxId,
     ) -> ExecutorResult<()> {
-        let (used_gas, tx_fee) = self.total_fee_paid(tx, &receipts, gas_price)?;
+        let (used_gas, total_fee) = self.total_fee_paid(tx, &receipts, gas_price)?;
         let used_size = tx.metered_bytes_size().try_into().unwrap_or(u32::MAX);
 
         let next_used_gas =
@@ -1792,7 +1790,7 @@ where
             .ok_or(ExecutorError::TxSizeOverflow)?;
         let collected = execution_data.coinbase.entry(fee_asset).or_default();
         *collected = collected
-            .checked_add(tx_fee)
+            .checked_add(total_fee)
             .ok_or(ExecutorError::FeeOverflow)?;
         execution_data.used_gas = next_used_gas;
         execution_data.used_size = next_used_size;
@@ -1803,15 +1801,6 @@ where
                 .extend(receipts.iter().filter_map(|r| r.message_id()));
         }
 
-        let total_fee = if &fee_asset == self.consensus_params.base_asset_id() {
-            tx_fee
-        } else {
-            fuel_core_types::services::executor::non_base_fee_value(
-                tx_fee,
-                gas_price,
-                base_gas_price,
-            )
-        };
         let status = if reverted {
             TransactionExecutionResult::Failed {
                 result: Some(state),

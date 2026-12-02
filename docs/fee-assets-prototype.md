@@ -17,7 +17,9 @@ Set `FUEL_ALWAYS_USE_WASM=1` when running the second command to exercise the emb
 
 For your own local network, set the shell variable `FUEL_ASSET_ID` to the canonical FUEL ID for your network, run `fuel-core run --fee-asset-rate "${FUEL_ASSET_ID}=5"` and fund the signing address with that asset in genesis or with a transfer. The flag is repeatable. Here, 5 means five atomic units of the fee asset per atomic unit of the base asset. The test fixture uses a synthetic asset ID. The prototype activates at local STF version 35.
 
-To inspect the next-block quote, send this query to the producer's GraphQL endpoint. After inclusion, `feeAssetId` and `feeInAsset` on the transaction status identify what the wallet spent.
+After inclusion, both `SuccessStatus` and `FailureStatus` expose `totalFee`, the exact amount charged including the tip, in the smallest units of `feeAssetId`. Wallets display it with that asset's decimals and symbol. Without a `FeeAsset` policy the denomination is the chain's base asset.
+
+To inspect the next-block quote, send this query to the producer's GraphQL endpoint.
 
 ```graphql
 {
@@ -32,10 +34,12 @@ To inspect the next-block quote, send this query to the producer's GraphQL endpo
 | --- | --- |
 | V2, V5 | Keep the existing word encoding. Narrowing the index to `u8` saves zero wire bytes and restricts which output a wallet can select. The output-count check already bounds the index to `u16` in a valid transaction. Keeping the width check also rejects an invalid value when validating policies in isolation. |
 | §3.2, fee asset lookup | A program checks the FeeAsset policy bit. If set, it reads the Change output index with `GTF PolicyFeeAsset` and the asset ID with `GTF OutputCoinAssetId`. Otherwise it reads `GM BaseAssetId`. |
-| P3–P7, G2 | A Mint records an inclusion price. A zero base price makes its exchange rate unrecoverable. A block with no FUEL payments also gives a follower no signal that the producer stopped accepting FUEL. Consider an explicit announcement with an exact rate and expiry or withdrawal, and keep historical settlement prices in Mints. Alternatively, publishing independent per-asset gas prices removes the on-chain ratio inference but requires a rule for comparing tips and reporting base-equivalent fees. |
-| T3, T4, G3 | For fractional rates, specify how to round charges, affordable gas prices, tip comparisons and reported fees. Today the prototype settles the exact fee in the chosen asset, floors its base-equivalent value and attributes zero base value when the asset gas price is zero. It clamps an unrepresentable base-equivalent value to `u64::MAX`. Converting aggregate Mint revenue can differ by a few atomic units from summing individually rounded transaction fees. |
+| P3–P7, G2 | A Mint records an inclusion price. A zero base price makes its exchange rate unrecoverable. A block with no FUEL payments also gives a follower no signal that the producer stopped accepting FUEL. Consider an explicit announcement with an exact rate and expiry or withdrawal, and keep historical settlement prices in Mints. Independent per-asset gas prices would still need a rule for comparing tips and valuing block revenue. |
+| T3, T4, block revenue | For fractional rates, specify rounding for prices and tip comparisons. The gas-price service values each asset's Mint at the block's prices, rounding down in base units. The importer metric values each transaction fee separately, so rounding can give it a different total. Both assign zero base value to an asset with zero gas price and clamp overflow to `u64::MAX`. |
 | B1, B9 | Each additional Mint consumes a transaction index and encoded bytes, including an announcement for an unused asset. The producer conservatively reserves an index per configured asset. Reserving only on first use could reclaim capacity in full blocks. Specify whether supplemental Mint bytes count toward the existing chargeable-transaction byte limit. |
 
 ## Boundaries of this milestone
 
 The rate source is static and supports positive integer multipliers. The executor can produce and validate an explicit zero-amount announcement. Automatic announcements on first use of a rate or on rate changes, persistent announcement lookup for follower RPCs, the O2 read-only feed, decimal and margin handling, staleness rules and an upgrade rehearsal remain open. The static quote endpoint returns the locally configured supplemental assets and horizon prices. Exact asset and amount are available on finalized GraphQL statuses. Networks with existing clients also need the compatibility work for typed queries, protobuf exporters and downstream consumers described by the draft.
+
+Earlier builds of this prototype stored FUEL-paid transaction statuses in base units. Use a fresh local chain with this build when testing historical FUEL fees. Existing ETH-paid statuses already contain the exact amount.

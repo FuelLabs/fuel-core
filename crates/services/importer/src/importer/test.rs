@@ -48,6 +48,42 @@ use tokio::sync::{
     broadcast::error::TryRecvError,
 };
 
+#[test]
+fn block_fee_metric_counts_burned_fees_in_base_units() {
+    use fuel_core_types::fuel_tx::{
+        Output,
+        Transaction,
+        TransactionBuilder,
+    };
+
+    let fuel = [1; 32].into();
+    let script = TransactionBuilder::script(vec![], vec![])
+        .add_output(Output::change(Default::default(), 0, fuel))
+        .fee_asset(0)
+        .finalize_as_transaction();
+    let mint = |asset, price| {
+        Transaction::mint(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            0,
+            asset,
+            price,
+        )
+        .into()
+    };
+    let transactions = [
+        Transaction::Script(Default::default()),
+        script,
+        mint(fuel, 5),
+        mint(Default::default(), 2),
+    ];
+    assert_eq!(
+        super::block_fee_in_base_units(&transactions, [7, 13, 0, 0].into_iter()),
+        7 + 5
+    );
+}
+
 mockall::mock! {
     pub Database {}
 
