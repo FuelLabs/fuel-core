@@ -474,6 +474,9 @@ mod tests {
                 config
                     .consensus_parameters
                     .set_fee_params(FeeParameters::default().with_gas_price_factor(1));
+                let tx_params =
+                    config.consensus_parameters.tx_params().with_max_inputs(1);
+                config.consensus_parameters.set_tx_params(tx_params);
                 create_executor(db, config)
             };
             let producer = new_node();
