@@ -91,7 +91,7 @@ pub trait TxPoolPersistentStorage:
 
 /// Trait for getting gas price for the Tx Pool code to look up the gas price for a given block height
 pub trait GasPriceProvider: Send + Sync + 'static {
-    /// Atomic units per base asset atomic unit for a configured alternate asset.
+    /// Effective rate for an alternate asset already announced on chain.
     fn fee_asset_rate(
         &self,
         _asset_id: &fuel_core_types::fuel_types::AssetId,

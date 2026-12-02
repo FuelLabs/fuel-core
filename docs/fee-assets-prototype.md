@@ -30,6 +30,8 @@ Producer and follower RPCs expose the rates published on chain. The two rate fie
 
 ## Testnet producer settings
 
+Roll the released node binary to producers and followers first. Run follower nodes with `--poa-instant=false` so they read published rates from the chain. Older binaries cannot decode the signed `FeeAsset` policy. After the nodes have upgraded, upload the release’s STF 35 bytecode, confirm activation, then enable the producer’s fee-asset settings.
+
 Pass the following JSON file to `fuel-core run --fee-asset-price-feed <path>` to price canonical testnet FUEL using the O2 testnet proxy. The base asset comes from the chain's consensus parameters. The feed IDs below are the testnet faucet markets with live records. The key in `assets` is the canonical token the wallet spends.
 
 ```json

@@ -213,7 +213,10 @@ async fn fee_asset_quote_from_live_feed_persists_on_a_follower() {
     // ceil(3 * ask(base) / bid(fee) * 1.25) = 13, with no paying transaction.
     let (height, published) = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
-            let height = client.produce_blocks(1, None).await.unwrap();
+            let height = client
+                .produce_blocks(1, Some(Tai64::now().0))
+                .await
+                .unwrap();
             let rows = client.fee_asset_quotes(1).await.unwrap();
             if let Some(quote) = rows.first() {
                 break (height, quote.clone());

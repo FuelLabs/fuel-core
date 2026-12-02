@@ -140,7 +140,7 @@ impl Metadata {
         }
     }
 
-    /// Normalizes a maximum alternate-asset gas price for base-priced pool comparisons.
+    /// Records the fee asset and its rate when the transaction enters the pool.
     pub fn with_fee_asset_rate(mut self, asset: AssetId, rate: FeeRate) -> Self {
         self.fee_asset = Some((asset, rate));
         self
