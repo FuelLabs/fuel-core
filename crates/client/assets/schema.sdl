@@ -924,6 +924,10 @@ type PreconfirmationFailureStatus {
 	reason: String!
 	txPointer: TxPointer!
 	totalGas: U64!
+	"""
+	Fee including the tip, in the smallest units of the signed transaction's fee asset.
+	If the transaction is unavailable, wait for the finalized feeAssetId.
+	"""
 	totalFee: U64!
 	transactionId: TransactionId!
 	transaction: Transaction
@@ -934,6 +938,10 @@ type PreconfirmationFailureStatus {
 type PreconfirmationSuccessStatus {
 	txPointer: TxPointer!
 	totalGas: U64!
+	"""
+	Fee including the tip, in the smallest units of the signed transaction's fee asset.
+	If the transaction is unavailable, wait for the finalized feeAssetId.
+	"""
 	totalFee: U64!
 	transactionId: TransactionId!
 	transaction: Transaction

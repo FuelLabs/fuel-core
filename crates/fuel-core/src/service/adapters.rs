@@ -494,7 +494,6 @@ pub struct BlockProducerAdapter {
 
 #[derive(Clone)]
 pub struct BlockImporterAdapter {
-    fee_asset_rates: super::fee_assets::FeeAssetRates,
     pub block_importer: Arc<fuel_core_importer::Importer>,
     pub database: Database,
 }
