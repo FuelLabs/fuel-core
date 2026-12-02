@@ -160,6 +160,7 @@ pub struct AssembleTx<'a, Tx> {
     set_contracts: HashSet<ContractId>,
     // The amount of the fee asset that is reserved for the application logic
     fee_asset_reserved: u64,
+    non_base_fee_asset_requested: u64,
     has_predicates: bool,
     index_of_first_fake_variable_output: Option<u16>,
     original_max_fee: u64,
@@ -266,6 +267,7 @@ where
         }
 
         let mut fee_asset_reserved = 0;
+        let mut non_base_fee_asset_requested = 0u64;
 
         let fee_payer_account = arguments
             .required_balances
@@ -279,10 +281,15 @@ where
             let asset_id = required_balance.asset_id;
             requested_asset.insert(asset_id);
 
-            if asset_id == arguments.fee_asset_id
-                && fee_payer_account.owner() == required_balance.account.owner()
-            {
-                fee_asset_reserved = required_balance.amount;
+            if asset_id == arguments.fee_asset_id {
+                if fee_payer_account.owner() == required_balance.account.owner() {
+                    fee_asset_reserved = required_balance.amount;
+                }
+                if asset_id != base_asset_id {
+                    non_base_fee_asset_requested = non_base_fee_asset_requested
+                        .checked_add(required_balance.amount)
+                        .ok_or_else(|| anyhow::anyhow!("Fee asset balance overflow"))?;
+                }
             }
         }
 
@@ -345,6 +352,7 @@ where
             set_change_outputs,
             set_contracts,
             fee_asset_reserved,
+            non_base_fee_asset_requested,
             has_predicates,
             index_of_first_fake_variable_output: None,
             original_max_fee,
@@ -910,27 +918,40 @@ where
         let fee_payer_account = self.fee_payer_account.clone();
 
         let fee_asset_id = self.arguments.fee_asset_id;
-        let mut total_fee_asset = 0u64;
+        let mut payer_balance = 0u64;
+        let mut other_balance = 0u64;
 
         for input in self.tx.inputs() {
-            if input_is_spendable_as_fee(input) {
-                let Some(amount) = input.amount() else {
-                    continue
-                };
-                let Some(asset_id) = input.asset_id(&base_asset_id) else {
-                    continue
-                };
-                let Some(owner) = input.input_owner() else {
-                    continue
-                };
-
-                if asset_id == &fee_asset_id && &fee_payer_account.owner() == owner {
-                    total_fee_asset = total_fee_asset
-                        .checked_add(amount)
-                        .ok_or_else(|| anyhow::anyhow!("Fee asset balance overflow"))?;
-                }
+            if !input_is_spendable_as_fee(input)
+                || input.asset_id(&base_asset_id) != Some(&fee_asset_id)
+            {
+                continue
             }
+            let balance = if input.input_owner() == Some(&fee_payer_account.owner()) {
+                &mut payer_balance
+            } else {
+                &mut other_balance
+            };
+            *balance = balance
+                .checked_add(input.amount().unwrap_or_default())
+                .ok_or_else(|| anyhow::anyhow!("Fee asset balance overflow"))?;
         }
+
+        let coin_outputs = self
+            .tx
+            .outputs()
+            .iter()
+            .filter_map(|output| match output {
+                Output::Coin {
+                    asset_id, amount, ..
+                } if *asset_id == fee_asset_id => Some(*amount),
+                _ => None,
+            })
+            .try_fold(0u64, u64::checked_add)
+            .ok_or_else(|| anyhow::anyhow!("Fee asset output amount overflow"))?;
+        // Legacy base-asset assembly reserves requested funds against the estimate.
+        // For a non-base fee, those funds must remain available after reserving MaxFee.
+        let cap_reserve = coin_outputs.max(self.non_base_fee_asset_requested);
 
         // A non-base change output needs a matching input even if gas is free.
         let needs_asset_input = fee_asset_id != base_asset_id
@@ -952,13 +973,19 @@ where
                 })?
                 .saturating_add(self.tx.tip());
 
-            let need_to_cover = final_fee
+            // The payer covers the estimate. All spendable fee-asset inputs back MaxFee.
+            let cap_from_payer = final_fee
                 .max(self.original_max_fee)
+                .checked_add(cap_reserve)
+                .ok_or_else(|| anyhow::anyhow!("Fee and reserved balance exceed u64"))?
+                .saturating_sub(other_balance);
+            let need_to_cover = final_fee
                 .checked_add(self.fee_asset_reserved)
                 .ok_or_else(|| anyhow::anyhow!("Fee and reserved balance exceed u64"))?
+                .max(cap_from_payer)
                 .max(u64::from(needs_asset_input));
 
-            if need_to_cover <= total_fee_asset {
+            if need_to_cover <= payer_balance {
                 break
             }
 
@@ -967,13 +994,13 @@ where
                 return Err(CoinsQueryError::MaxCoinsReached {
                     owner: fee_payer_account.owner(),
                     asset_id: fee_asset_id,
-                    collected_amount: total_fee_asset.into(),
+                    collected_amount: payer_balance.into(),
                     max: self.arguments.consensus_parameters.tx_params().max_inputs(),
                 }
                 .into());
             }
 
-            let how_much_to_add = need_to_cover.saturating_sub(total_fee_asset);
+            let how_much_to_add = need_to_cover.saturating_sub(payer_balance);
             let coins = self
                 .arguments
                 .coins(
@@ -992,7 +1019,7 @@ where
             }
 
             for coin in coins.into_iter().take(remaining_input_slots as usize) {
-                total_fee_asset = total_fee_asset
+                payer_balance = payer_balance
                     .checked_add(coin.amount())
                     .ok_or_else(|| anyhow::anyhow!("Fee asset balance overflow"))?;
                 self.add_input_and_witness_and_change(&fee_payer_account, coin)?;
