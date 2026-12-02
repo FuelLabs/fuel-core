@@ -238,6 +238,8 @@ async fn fee_asset_quote_from_live_feed_persists_on_a_follower() {
     config.block_production = Trigger::Never;
     config.consensus_signer = SignMode::Unavailable;
     config.fee_asset_feed = None;
+    let directory = tempfile::tempdir().unwrap();
+    config.combined_db_config.database_path = directory.path().to_owned();
     let follower = FuelService::new_node(config.clone()).await.unwrap();
     let view = node.shared.database.on_chain().latest_view().unwrap();
     for h in 1..=u32::from(next) {
@@ -255,14 +257,12 @@ async fn fee_asset_quote_from_live_feed_persists_on_a_follower() {
         rpc.fee_asset_quotes(1).await.unwrap()[0].rate_numerator.0,
         13
     );
-    let database = follower.shared.database.clone();
     follower
         .send_stop_signal_and_await_shutdown()
         .await
         .unwrap();
-    let follower = FuelService::from_combined_database(database, config)
-        .await
-        .unwrap();
+    drop(follower);
+    let follower = FuelService::new_node(config).await.unwrap();
     let mut client = FuelClient::from(follower.bound_address);
     client.with_required_fuel_block_height(Some(next));
     let recovered = client.fee_asset_quotes(1).await.unwrap().pop().unwrap();
