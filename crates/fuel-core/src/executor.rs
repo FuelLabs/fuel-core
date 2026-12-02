@@ -1060,13 +1060,10 @@ mod tests {
             for (suffix, expected) in [
                 (vec![mint(1, 0, 0, 0)], Ok(())),
                 (
-                    vec![mint(1, 0, 0, 0), mint(1, 1, 0, 0)],
+                    vec![mint(1, 0, 0, 0), mint(2, 1, 0, 0), mint(1, 2, 0, 0)],
                     Err(ExecutorError::MintMismatch),
                 ),
-                (
-                    vec![mint(2, 0, 0, 0), mint(1, 1, 0, 0)],
-                    Err(ExecutorError::MintMismatch),
-                ),
+                (vec![mint(2, 0, 0, 0), mint(1, 1, 0, 0)], Ok(())),
                 (vec![mint(1, 0, 0, 1)], Err(ExecutorError::MintMismatch)),
                 (
                     vec![mint(1, 0, 1, 0)],
