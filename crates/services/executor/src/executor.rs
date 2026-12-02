@@ -999,8 +999,8 @@ where
         Ok(data)
     }
 
-    /// The base Mint stays last. Earlier Mints form a sorted, unique suffix
-    /// and announce the prices used to execute the preceding transactions.
+    /// The base Mint stays last. Earlier Mints announce prices for distinct
+    /// non-base assets.
     fn read_mint_prices(
         &mut self,
         transactions: &[Transaction],
@@ -1025,10 +1025,7 @@ where
             if asset == *base {
                 return Err(ExecutorError::MintIsNotLastTransaction);
             }
-            if self
-                .fee_asset_gas_prices
-                .last_key_value()
-                .is_some_and(|(previous, _)| asset <= *previous)
+            if self.fee_asset_gas_prices.contains_key(&asset)
                 || mint.input_contract().contract_id != recipient
             {
                 return Err(ExecutorError::MintMismatch);
