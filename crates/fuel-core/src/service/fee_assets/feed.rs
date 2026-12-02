@@ -1,4 +1,4 @@
-//! Read the O2 prices(Vec<AssetId>) ABI from local chain state.
+//! Read O2 prices from local chain state with `prices(Vec<AssetId>)`.
 use super::FeeAssetRates;
 use crate::service::adapters::BlockProducerAdapter;
 use anyhow::{
@@ -250,35 +250,34 @@ impl Task {
         let base = values.next().flatten();
         for (id, asset) in &self.config.assets {
             let pair = base.zip(values.next().flatten());
-            let published = pair.map(|(a, b)| a.published.min(b.published));
-            let age = published.and_then(|time| now.checked_sub(time));
-            let rate = pair
-                .filter(|(a, b)| {
-                    a.published <= now
-                        && b.published <= now
-                        && age.is_some_and(|age| age <= self.config.max_age_secs)
-                })
-                .and_then(|(a, b)| {
-                    Ratio::new(a.ask, b.bid)
-                        .checked_mul(&Ratio::new(
-                            10u128.pow(asset.decimals.into()),
-                            10u128.pow(self.config.base.decimals.into()),
-                        ))?
-                        .checked_mul(&Ratio::new(
-                            10_000 + u128::from(self.config.margin_bps),
-                            10_000,
-                        ))
-                });
+            let times = pair.map(|(a, b)| {
+                (a.published.min(b.published), a.published.max(b.published))
+            });
+            let valid_at = times.map(|(oldest, newest)| {
+                newest..=oldest.saturating_add(self.config.max_age_secs)
+            });
+            let rate = pair.and_then(|(a, b)| {
+                Ratio::new(a.ask, b.bid)
+                    .checked_mul(&Ratio::new(
+                        10u128.pow(asset.decimals.into()),
+                        10u128.pow(self.config.base.decimals.into()),
+                    ))?
+                    .checked_mul(&Ratio::new(
+                        10_000 + u128::from(self.config.margin_bps),
+                        10_000,
+                    ))
+            });
+            let fresh =
+                rate.is_some() && valid_at.as_ref().is_some_and(|r| r.contains(&now));
             if let Some(target) = targets.get_mut(id) {
                 target.rate = rate;
-                target.expires =
-                    published.map(|time| time.saturating_add(self.config.max_age_secs));
+                target.valid_at = valid_at;
             }
             if self.metrics {
                 fuel_core_metrics::gas_price_metrics::gas_price_metrics().set_fee_feed(
                     id.to_string(),
-                    age,
-                    rate.is_none(),
+                    times.and_then(|(oldest, _)| now.checked_sub(oldest)),
+                    !fresh,
                 );
             }
         }

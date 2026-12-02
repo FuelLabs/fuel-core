@@ -63,10 +63,7 @@ impl PartialEq for FeeRate {
 impl FeeRate {
     /// Base units affordable with this amount of the fee asset.
     pub fn base_units(self, amount: u64) -> u64 {
-        let base = (u128::from(amount) * u128::from(self.1.get()))
-            .checked_div(u128::from(self.0))
-            .unwrap_or(0);
-        base.try_into().unwrap_or(u64::MAX)
+        super::executor::non_base_fee_value(amount, self.0, self.1.get())
     }
 
     /// Gas price rounded up to the next fee asset unit.
