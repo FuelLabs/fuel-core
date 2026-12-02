@@ -17,6 +17,7 @@ use fuel_core_client::client::{
         CoinType,
         TransactionStatus,
         assemble_tx::{
+            Account,
             ChangePolicy,
             RequiredBalance,
         },
@@ -44,6 +45,10 @@ use fuel_core_types::{
         TransactionBuilder,
         TxPointer,
         Word,
+        field::{
+            Inputs,
+            MaxFeeLimit,
+        },
         policies::Policies,
     },
     fuel_types::{
@@ -62,6 +67,97 @@ use test_helpers::{
     default_signing_secret,
     default_signing_wallet,
 };
+
+#[test_case::test_case(AssetId::BASE, &[0, 1], 0, 0, 2; "two owners cover the ETH cap")]
+#[test_case::test_case(AssetId::BASE, &[1], 900_000, 0, 2; "keep legacy ETH selection with a requested balance")]
+#[test_case::test_case(AssetId::BASE, &[0, 1], 0, 1_000_000, 3; "fixed output consumes part of the combined balance")]
+#[test_case::test_case(AssetId::new([42; 32]), &[0], 0, 0, 2; "select another FUEL coin for the cap")]
+#[test_case::test_case(AssetId::new([42; 32]), &[1], 900_000, 0, 3; "leave requested FUEL available after the cap")]
+#[tokio::test]
+async fn assemble_transaction__funds_max_fee(
+    asset: AssetId,
+    prefilled_owners: &[u16],
+    requested_amount: u64,
+    output_amount: u64,
+    expected_inputs: usize,
+) {
+    let max_fee = 1_500_000;
+    let mut state = StateConfig::local_testnet();
+    state.coins.truncate(expected_inputs);
+    let owners: [Address; 2] = [
+        state.coins[0].owner.clone().into(),
+        state.coins[1].owner.clone().into(),
+    ];
+    let payer = owners[0];
+    let mut inputs = Vec::new();
+    for (index, coin) in state.coins.iter_mut().enumerate() {
+        let witness = prefilled_owners.get(index).copied();
+        let owner = owners[usize::from(witness.unwrap_or(0))];
+        coin.owner = owner.into();
+        coin.asset_id = asset;
+        coin.amount = 1_000_000;
+        if let Some(witness) = witness {
+            inputs.push(Input::coin_signed(
+                coin.utxo_id(),
+                owner,
+                coin.amount,
+                coin.asset_id,
+                coin.tx_pointer(),
+                witness,
+            ));
+        }
+    }
+    let mut policies = Policies::new().with_max_fee(max_fee);
+    let mut config = Config::local_node_with_state_config(state);
+    if asset != AssetId::BASE {
+        policies = policies.with_fee_asset(0);
+        config
+            .block_producer
+            .fee_asset_rates
+            .insert(asset, 5.try_into().unwrap());
+    }
+    let tx = Transaction::script(
+        0,
+        vec![],
+        vec![],
+        policies,
+        inputs,
+        vec![
+            Output::change(payer, 0, asset),
+            Output::coin(payer, output_amount, asset),
+        ],
+        vec![],
+    );
+
+    config.utxo_validation = true;
+    config.gas_price_config.starting_exec_gas_price = 1000;
+    config.gas_price_config.min_exec_gas_price = 1000;
+    let node = FuelService::new_node(config).await.unwrap();
+    let client = FuelClient::from(node.bound_address);
+    if asset != AssetId::BASE {
+        client.produce_blocks(1, None).await.unwrap();
+        node.await_gas_price_synced().await.unwrap();
+    }
+    let required_balances = vec![RequiredBalance {
+        asset_id: asset,
+        amount: requested_amount,
+        account: Account::Address(payer),
+        change_policy: ChangePolicy::Change(payer),
+    }];
+
+    let result = client
+        .assemble_tx(&tx.into(), 1, required_balances, 0, None, false, None)
+        .await
+        .unwrap();
+
+    let script = result.transaction.as_script().unwrap();
+    assert_eq!(script.inputs().len(), expected_inputs);
+    assert_eq!(script.max_fee_limit(), max_fee);
+    assert!(matches!(
+        result.status,
+        TransactionExecutionResult::Success { total_fee, .. } if total_fee > 0
+    ));
+}
 
 #[test_case::test_case(1000, 0, op::ret(1), "SuccessStatus"; "paid")]
 #[test_case::test_case(0, 0, op::ret(1), "SuccessStatus"; "free")]
