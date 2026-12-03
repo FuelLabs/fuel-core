@@ -280,6 +280,10 @@ pub struct Command {
     #[arg(long = "coinbase-recipient", env)]
     pub coinbase_recipient: Option<ContractId>,
 
+    /// Accept the signed FeeAsset policy and publish additional Mints once the fee-asset STF is active.
+    #[arg(long)]
+    pub enable_fee_assets: bool,
+
     /// Static alternate fee rate in atomic units per base asset atomic unit. Repeat for multiple assets.
     #[arg(long = "fee-asset-rate", value_name = "ASSET_ID=POSITIVE_INTEGER", value_parser = parse_fee_asset_rate)]
     pub fee_asset_rates: Vec<(AssetId, NonZeroU64)>,
@@ -399,6 +403,7 @@ impl Command {
             poa_trigger,
             predefined_blocks_path,
             coinbase_recipient,
+            enable_fee_assets,
             fee_asset_rates,
             fee_asset_price_feed,
             #[cfg(feature = "relayer")]
@@ -799,12 +804,14 @@ impl Command {
                 metrics: metrics.is_enabled(Module::TxPool),
             },
             fee_asset_feed: fee_asset_price_feed
+                .filter(|_| enable_fee_assets)
                 .map(|path| -> anyhow::Result<_> {
                     Ok(serde_json::from_reader(std::fs::File::open(path)?)?)
                 })
                 .transpose()?,
             block_producer: ProducerConfig {
                 coinbase_recipient,
+                enable_fee_assets,
                 fee_asset_rates: configured_rates,
                 metrics: metrics.is_enabled(Module::Producer),
             },
@@ -956,8 +963,15 @@ mod tests {
             "--fee-asset-rate",
             &format!("{second}=7"),
         ];
+        let staged = parse_command(&args).unwrap();
+        assert!(!staged.enable_fee_assets);
+        assert!(
+            parse_command(&["--enable-fee-assets"])
+                .unwrap()
+                .enable_fee_assets
+        );
         assert_eq!(
-            parse_command(&args).unwrap().fee_asset_rates,
+            staged.fee_asset_rates,
             vec![
                 (first, NonZeroU64::new(3).unwrap()),
                 (second, NonZeroU64::new(7).unwrap())

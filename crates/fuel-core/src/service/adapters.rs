@@ -100,11 +100,21 @@ pub mod txpool;
 #[derive(Debug, Clone)]
 pub struct ChainStateInfoProvider {
     shared_state: chain_state_info_provider::SharedState,
+    pub(super) enable_fee_assets: bool,
 }
 
 impl ChainStateInfoProvider {
     pub fn new(shared_state: chain_state_info_provider::SharedState) -> Self {
-        Self { shared_state }
+        Self {
+            shared_state,
+            enable_fee_assets: false,
+        }
+    }
+
+    fn fee_assets_enabled(&self) -> bool {
+        self.enable_fee_assets
+            && self.shared_state.latest_stf_version()
+                >= fuel_core_types::blockchain::header::FEE_ASSET_STATE_TRANSITION_VERSION
     }
 }
 

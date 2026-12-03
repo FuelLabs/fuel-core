@@ -103,9 +103,7 @@ impl EstimateGasPriceQuery {
         block_horizon: Option<U32>,
     ) -> async_graphql::Result<Vec<FeeAssetQuote>> {
         let chain = ctx.data_unchecked::<ChainInfoProvider>();
-        if chain.current_stf_version()
-            < fuel_core_types::blockchain::header::FEE_ASSET_STATE_TRANSITION_VERSION
-        {
+        if !chain.fee_assets_enabled() {
             return Ok(Vec::new());
         }
         let base_price =

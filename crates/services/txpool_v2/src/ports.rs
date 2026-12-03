@@ -59,7 +59,7 @@ pub trait BlockImporter {
 
 /// Trait for getting the latest chain state info.
 pub trait ChainStateInfoProvider: Send + Sync + 'static {
-    /// Whether the active STF understands the FeeAsset transaction policy.
+    /// Whether this node accepts the FeeAsset policy under the active STF.
     fn fee_assets_enabled(&self) -> bool {
         false
     }
