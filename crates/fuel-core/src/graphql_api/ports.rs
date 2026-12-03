@@ -499,6 +499,11 @@ pub trait ChainStateProvider: Send + Sync {
 
     /// Returns the current state transition bytecode version.
     fn current_stf_version(&self) -> StateTransitionBytecodeVersion;
+
+    /// Whether this node accepts fee-asset transactions under the active STF.
+    fn fee_assets_enabled(&self) -> bool {
+        false
+    }
 }
 
 pub trait OnChainDatabaseAt: Send + Sync {

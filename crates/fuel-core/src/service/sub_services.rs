@@ -309,8 +309,9 @@ pub fn init_sub_services(
         database.on_chain().clone(),
         &importer_adapter,
     );
-    let chain_state_info_provider =
+    let mut chain_state_info_provider =
         ChainStateInfoProvider::new(chain_state_info_provider_service.shared.clone());
+    chain_state_info_provider.enable_fee_assets = config.block_producer.enable_fee_assets;
 
     #[cfg(feature = "relayer")]
     let relayer_service = if let Some(config) = &config.relayer {
@@ -462,7 +463,7 @@ pub fn init_sub_services(
     let feed_service = config
         .fee_asset_feed
         .clone()
-        .filter(|_| production_enabled)
+        .filter(|_| production_enabled && config.block_producer.enable_fee_assets)
         .map(|feed| {
             fuel_core_services::ServiceRunner::new(super::fee_assets::feed::Task::new(
                 feed,

@@ -446,9 +446,12 @@ impl TxQuery {
 
         let tx = FuelTx::from_bytes(&tx.0)?;
         let base_asset = consensus_parameters.base_asset_id();
+        let fee_assets_enabled = ctx
+            .data_unchecked::<ChainInfoProvider>()
+            .fee_assets_enabled();
         let fee_asset_id = match tx.as_script() {
-            Some(script) => script.fee_asset_id(base_asset)?,
-            None => *base_asset,
+            Some(script) if fee_assets_enabled => script.fee_asset_id(base_asset)?,
+            _ => *base_asset,
         };
         let gas_price = if fee_asset_id == *base_asset {
             base_gas_price
@@ -470,8 +473,7 @@ impl TxQuery {
         let arguments = AssembleArguments {
             fee_index,
             fee_asset_id,
-            fee_assets_enabled: ctx.data_unchecked::<ChainInfoProvider>().current_stf_version()
-                >= fuel_core_types::blockchain::header::FEE_ASSET_STATE_TRANSITION_VERSION,
+            fee_assets_enabled,
             required_balances,
             exclude,
             estimate_predicates,

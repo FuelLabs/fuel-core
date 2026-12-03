@@ -37,7 +37,9 @@ use fuel_core_types::{
             InputContract,
             MintAssetId,
             MintGasPrice,
+            Policies,
         },
+        policies::PolicyType,
     },
     fuel_types::{
         BlockHeight,
@@ -130,6 +132,22 @@ where
     ViewProvider::LatestView: BlockProducerDatabase,
     ChainStateProvider: ChainStateInfoProvider,
 {
+    fn check_supplied_transactions(
+        &self,
+        header: &PartialBlockHeader,
+        txs: &[Transaction],
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.config
+                .fee_assets_enabled_at(header.state_transition_bytecode_version)
+                || !txs
+                    .iter()
+                    .any(|tx| tx.is_mint() || has_fee_asset_policy(tx)),
+            "Additional Mints and the FeeAsset policy are not enabled on this node"
+        );
+        Ok(())
+    }
+
     pub async fn produce_and_execute_predefined<D>(
         &self,
         predefined_block: &Block,
@@ -178,6 +196,7 @@ where
         let gas_price = *mint_tx.gas_price();
         let coinbase_recipient = mint_tx.input_contract().contract_id;
 
+        self.check_supplied_transactions(&header_to_produce, &transactions_source)?;
         let mut fee_asset_gas_prices = std::collections::BTreeMap::new();
         while let Some(mint) = transactions_source.last().and_then(Transaction::as_mint) {
             fee_asset_gas_prices.insert(
@@ -224,8 +243,9 @@ where
         header: &PartialBlockHeader,
         gas_price: u64,
     ) -> FeeAssetPrices {
-        if header.state_transition_bytecode_version
-            < fuel_core_types::blockchain::header::FEE_ASSET_STATE_TRANSITION_VERSION
+        if !self
+            .config
+            .fee_assets_enabled_at(header.state_transition_bytecode_version)
         {
             return Default::default();
         }
@@ -238,7 +258,7 @@ where
         &self,
         height: BlockHeight,
         block_time: Tai64,
-        tx_source: impl FnOnce(u64, BlockHeight, Arc<FeeAssetPrices>) -> F,
+        tx_source: impl FnOnce(u64, &PartialBlockHeader, Arc<FeeAssetPrices>) -> F,
         deadline: Deadline,
     ) -> anyhow::Result<UncommittedResult<Changes>>
     where
@@ -283,7 +303,7 @@ where
             .await?;
 
         let prices = Arc::new(self.fee_asset_prices(&header, gas_price));
-        let source = tx_source(gas_price, next_height, prices.clone()).await?;
+        let source = tx_source(gas_price, &header, prices.clone()).await?;
         let component = Components {
             fee_asset_gas_prices: mint_prices(&prices),
             header_to_produce: header,
@@ -346,7 +366,9 @@ where
         self.produce_and_execute::<TxSource, _, Deadline>(
             height,
             block_time,
-            |gas_price, height, prices| self.txpool.get_source(gas_price, height, prices),
+            |gas_price, header, prices| {
+                self.txpool.get_source(gas_price, *header.height(), prices)
+            },
             deadline,
         )
         .await
@@ -372,7 +394,12 @@ where
         self.produce_and_execute(
             height,
             block_time,
-            |_, _, _| async { Ok(transactions) },
+            |_, header, _| {
+                std::future::ready(
+                    self.check_supplied_transactions(header, &transactions)
+                        .map(|()| transactions),
+                )
+            },
             (),
         )
         .await
@@ -420,6 +447,13 @@ where
             Some(height) => self.dry_run_header(height, simulated_time, &view)?,
             None => self.new_header(simulated_time, &view)?,
         };
+
+        anyhow::ensure!(
+            self.config
+                .fee_assets_enabled_at(header.state_transition_bytecode_version)
+                || !transactions.iter().any(has_fee_asset_policy),
+            "FeeAsset policy is not enabled on this node"
+        );
 
         let gas_price = if let Some(inner) = gas_price {
             inner
@@ -483,6 +517,11 @@ where
         })
         .await
     }
+}
+
+fn has_fee_asset_policy(tx: &Transaction) -> bool {
+    tx.as_script()
+        .is_some_and(|script| script.policies().is_set(PolicyType::FeeAsset))
 }
 
 fn mint_prices(

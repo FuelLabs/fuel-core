@@ -110,6 +110,7 @@ async fn assemble_transaction__funds_max_fee(
     let mut policies = Policies::new().with_max_fee(max_fee);
     let mut config = Config::local_node_with_state_config(state);
     if asset != AssetId::BASE {
+        config.block_producer.enable_fee_assets = true;
         policies = policies.with_fee_asset(0);
         config
             .block_producer
@@ -159,6 +160,88 @@ async fn assemble_transaction__funds_max_fee(
     ));
 }
 
+#[tokio::test]
+async fn fee_assets_default_to_legacy_blocks_even_with_a_configured_rate() {
+    use fuel_core_storage::transactional::AtomicView;
+    use fuel_core_types::fuel_tx::{
+        UniqueIdentifier,
+        field::MintAssetId,
+    };
+
+    let chain = ChainConfig::local_testnet();
+    let chain_id = chain.consensus_parameters.chain_id();
+    let base = *chain.consensus_parameters.base_asset_id();
+    let fuel = AssetId::from([42; 32]);
+    let mut state = StateConfig::local_testnet();
+    state.coins[1].asset_id = fuel;
+    let sign = |i: usize, explicit_fee: bool| {
+        let coin = &state.coins[i];
+        let mut tx = TransactionBuilder::script(vec![], vec![]);
+        tx.with_chain_id(chain_id)
+            .add_unsigned_coin_input(
+                TESTNET_WALLET_SECRETS[i].parse().unwrap(),
+                coin.utxo_id(),
+                coin.amount,
+                coin.asset_id,
+                coin.tx_pointer(),
+            )
+            .add_output(Output::change(coin.owner.clone().into(), 0, coin.asset_id))
+            .max_fee_limit(1_000_000);
+        if explicit_fee {
+            tx.fee_asset(0);
+        }
+        tx.finalize_as_transaction()
+    };
+    let legacy = sign(0, false);
+    let explicit = [sign(0, true), sign(1, true)];
+
+    let mut config = Config::local_node_with_configs(chain, state);
+    config.utxo_validation = true;
+    config.txpool.utxo_validation = true;
+    config.gas_price_config.min_exec_gas_price = 1000;
+    config.gas_price_config.starting_exec_gas_price = 1000;
+    config
+        .block_producer
+        .fee_asset_rates
+        .insert(fuel, 5.try_into().unwrap());
+    let node = FuelService::new_node(config).await.unwrap();
+    let client = FuelClient::from(node.bound_address);
+    let empty = client.produce_blocks(1, None).await.unwrap();
+    assert!(client.fee_asset_quotes(1).await.unwrap().is_empty());
+
+    for tx in &explicit {
+        for err in [
+            client
+                .assemble_transaction(tx, default_signing_wallet(), vec![])
+                .await
+                .unwrap_err(),
+            client.dry_run(std::slice::from_ref(tx)).await.unwrap_err(),
+            client.submit_and_await_commit(tx).await.unwrap_err(),
+        ] {
+            assert!(err.to_string().contains("FeeAsset policy"), "{err}");
+        }
+    }
+
+    let TransactionStatus::Success { block_height, .. } =
+        client.submit_and_await_commit(&legacy).await.unwrap()
+    else {
+        panic!("expected an ordinary ETH payment to commit");
+    };
+    let view = node.shared.database.on_chain().latest_view().unwrap();
+    let block_at = |height| {
+        view.get_sealed_block_by_height(&height)
+            .unwrap()
+            .unwrap()
+            .entity
+    };
+    assert!(
+        matches!(block_at(empty).transactions(), [Transaction::Mint(mint)] if mint.mint_asset_id() == &base)
+    );
+    assert!(
+        matches!(block_at(block_height.into()).transactions(), [tx, Transaction::Mint(mint)] if tx.id(&chain_id) == legacy.id(&chain_id) && mint.mint_asset_id() == &base)
+    );
+}
+
 #[test_case::test_case(1000, 0, op::ret(1), "SuccessStatus"; "paid")]
 #[test_case::test_case(0, 0, op::ret(1), "SuccessStatus"; "free")]
 #[test_case::test_case(0, 7, op::rvrt(1), "FailureStatus"; "tip_on_revert")]
@@ -178,6 +261,7 @@ async fn assemble_and_submit_with_only_fee_asset_coins(
     state.coins[0].asset_id = fuel;
     let starting_balance = state.coins[0].amount;
     let mut config = Config::local_node_with_state_config(state);
+    config.block_producer.enable_fee_assets = true;
     config.utxo_validation = true;
     config.txpool.utxo_validation = true;
     config.gas_price_config.starting_exec_gas_price = starting_price.max(1);
@@ -243,8 +327,10 @@ async fn assemble_and_submit_with_only_fee_asset_coins(
     assert_eq!(finalized["totalFee"], paid.to_string());
 }
 
+#[test_case::test_case(true; "quotes while following")]
+#[test_case::test_case(false; "imports with fee assets disabled")]
 #[tokio::test]
-async fn fee_asset_quote_from_live_feed_persists_on_a_follower() {
+async fn fee_asset_quote_from_live_feed_persists_on_a_follower(follower_enabled: bool) {
     use fuel_core::service::{
         config::Trigger,
         fee_assets::feed,
@@ -282,6 +368,7 @@ async fn fee_asset_quote_from_live_feed_persists_on_a_follower() {
         ..Default::default()
     });
     let mut config = Config::local_node_with_state_config(state);
+    config.block_producer.enable_fee_assets = true;
     config.gas_price_config.starting_exec_gas_price = 3;
     config.gas_price_config.min_exec_gas_price = 3;
     config.gas_price_config.exec_gas_price_change_percent = 0;
@@ -337,6 +424,7 @@ async fn fee_asset_quote_from_live_feed_persists_on_a_follower() {
     config.block_production = Trigger::Never;
     config.consensus_signer = SignMode::Unavailable;
     config.fee_asset_feed = None;
+    config.block_producer.enable_fee_assets = follower_enabled;
     let directory = tempfile::tempdir().unwrap();
     config.combined_db_config.database_path = directory.path().to_owned();
     let follower = FuelService::new_node(config.clone()).await.unwrap();
@@ -352,15 +440,18 @@ async fn fee_asset_quote_from_live_feed_persists_on_a_follower() {
     }
     let mut rpc = FuelClient::from(follower.bound_address);
     rpc.with_required_fuel_block_height(Some(next));
-    assert_eq!(
-        rpc.fee_asset_quotes(1).await.unwrap()[0].rate_numerator.0,
-        13
-    );
+    let quotes = rpc.fee_asset_quotes(1).await.unwrap();
+    if follower_enabled {
+        assert_eq!(quotes[0].rate_numerator.0, 13);
+    } else {
+        assert!(quotes.is_empty());
+    }
     follower
         .send_stop_signal_and_await_shutdown()
         .await
         .unwrap();
     drop(follower);
+    config.block_producer.enable_fee_assets = true;
     let follower = FuelService::new_node(config).await.unwrap();
     let mut client = FuelClient::from(follower.bound_address);
     client.with_required_fuel_block_height(Some(next));

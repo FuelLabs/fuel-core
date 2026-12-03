@@ -38,7 +38,7 @@ pub enum Error {
     WasmValidity(WasmValidityError),
     #[display("Mint transaction is not allowed")]
     MintIsDisallowed,
-    #[display("FeeAsset policy requires the fee-assets STF")]
+    #[display("FeeAsset policy is not enabled on this node")]
     FeeAssetsNotActivated,
     #[display("No gas price for fee asset {_0}")]
     UnsupportedFeeAsset(fuel_core_types::fuel_types::AssetId),
