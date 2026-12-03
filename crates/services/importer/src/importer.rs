@@ -22,11 +22,16 @@ use fuel_core_storage::{
 use fuel_core_types::{
     blockchain::{
         SealedBlock,
+        block::Block,
         consensus::Consensus,
     },
     fuel_tx::{
+        Chargeable,
         Transaction,
-        field::MintGasPrice,
+        field::{
+            MintAssetId,
+            MintGasPrice,
+        },
     },
     fuel_types::{
         BlockHeight,
@@ -41,10 +46,12 @@ use fuel_core_types::{
             Event,
             TransactionExecutionStatus,
             ValidationResult,
+            non_base_fee_value,
         },
     },
 };
 use std::{
+    collections::HashMap,
     ops::Deref,
     sync::Arc,
     time::{
@@ -93,6 +100,7 @@ struct ImporterInner<D, E, V> {
     database: D,
     executor: E,
     verifier: V,
+    on_commit: Box<dyn Fn(&Block) + Send + Sync>,
     chain_id: ChainId,
     broadcast: broadcast::Sender<ImporterResult>,
     commands: mpsc::UnboundedReceiver<Commands>,
@@ -141,6 +149,18 @@ impl Importer {
         E: Validator + 'static,
         V: BlockVerifier + 'static,
     {
+        Self::new_with_observer(chain_id, config, database, executor, verifier, |_| {})
+    }
+
+    /// Calls `on_commit` after storage commits and before notifying block subscribers.
+    pub fn new_with_observer(
+        chain_id: ChainId,
+        config: Config,
+        database: impl ImporterDatabase + Transactional + 'static,
+        executor: impl Validator + 'static,
+        verifier: impl BlockVerifier + 'static,
+        on_commit: impl Fn(&Block) + Send + Sync + 'static,
+    ) -> Self {
         // We use semaphore as a back pressure mechanism instead of a `broadcast`
         // channel because we want to prevent committing to the database results
         // that will not be processed.
@@ -152,6 +172,7 @@ impl Importer {
             database,
             executor,
             verifier,
+            on_commit: Box::new(on_commit),
             chain_id,
             commands: receiver,
             broadcast: broadcast.clone(),
@@ -387,6 +408,7 @@ where
 
         self.database
             .commit_changes(StorageChanges::ChangesList(vec![block_changes, changes]))?;
+        (self.on_commit)(block);
 
         if self.metrics {
             Self::update_metrics(&result, &actual_next_height);
@@ -429,18 +451,15 @@ where
     }
 
     fn update_metrics(result: &ImportResult, actual_next_height: &BlockHeight) {
-        let (total_gas_used, total_fee): (u64, u64) = result
-            .tx_status
+        let statuses = &result.tx_status;
+        let total_gas_used = statuses
             .iter()
-            .map(|tx_result| {
-                (*tx_result.result.total_gas(), *tx_result.result.total_fee())
-            })
-            .fold((0_u64, 0_u64), |(acc_gas, acc_fee), (used_gas, fee)| {
-                (
-                    acc_gas.saturating_add(used_gas),
-                    acc_fee.saturating_add(fee),
-                )
-            });
+            .map(|s| *s.result.total_gas())
+            .fold(0, u64::saturating_add);
+        let total_fee = block_fee_in_base_units(
+            result.sealed_block.entity.transactions(),
+            statuses.iter().map(|s| *s.result.total_fee()),
+        );
         let maybe_last_tx = result.sealed_block.entity.transactions().last();
         if let Some(last_tx) = maybe_last_tx {
             if let Transaction::Mint(mint) = last_tx {
@@ -473,6 +492,34 @@ where
             .transactions_per_block
             .set(total_transactions.try_into().unwrap_or(i64::MAX));
     }
+}
+
+// Use the amounts actually charged, including when a zero coinbase burns the fees.
+fn block_fee_in_base_units(
+    transactions: &[Transaction],
+    fees: impl Iterator<Item = u64>,
+) -> u64 {
+    let mut mints = transactions.iter().rev().map_while(Transaction::as_mint);
+    let Some(base) = mints.next() else { return 0 };
+    let prices: HashMap<_, _> = mints
+        .map(|m| (*m.mint_asset_id(), *m.gas_price()))
+        .collect();
+    if prices.is_empty() {
+        return fees.fold(0, u64::saturating_add);
+    }
+    transactions
+        .iter()
+        .zip(fees)
+        .map(|(tx, fee)| {
+            let price = tx
+                .as_script()
+                .and_then(|script| script.fee_asset_id(base.mint_asset_id()).ok())
+                .and_then(|asset| prices.get(&asset));
+            price.map_or(fee, |price| {
+                non_base_fee_value(fee, *price, *base.gas_price())
+            })
+        })
+        .fold(0, u64::saturating_add)
 }
 
 struct VerifyAndExecutionResult {

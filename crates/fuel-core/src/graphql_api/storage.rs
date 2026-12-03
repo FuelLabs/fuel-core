@@ -103,6 +103,8 @@ pub enum Column {
     AssetsInfo = 25,
     /// Index of the coins that are available to spend.
     CoinsToSpend = 26,
+    /// Latest on-chain fee asset rates.
+    FeeAssetObservations = 27,
 }
 
 impl Column {

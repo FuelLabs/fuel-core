@@ -376,7 +376,25 @@ type FailureStatus {
 	programState: ProgramState
 	receipts: [Receipt!]!
 	totalGas: U64!
+	"""
+	Exact fee paid in the smallest units of feeAssetId, including the tip.
+	"""
 	totalFee: U64!
+	"""
+	Asset in which the transaction paid its fee.
+	"""
+	feeAssetId: AssetId!
+}
+
+type FeeAssetQuote {
+	assetId: AssetId!
+	"""
+	Published asset and base gas prices form the exact announced exchange rate.
+	"""
+	rateNumerator: U64!
+	rateDenominator: U64!
+	announcementHeight: U32!
+	gasPrice: U64!
 }
 
 type FeeParameters {
@@ -895,6 +913,10 @@ type Policies {
 	tip: U64
 	witnessLimit: U64
 	maturity: U32
+	"""
+	Index of the Change output selecting the fee asset.
+	"""
+	feeAsset: U64
 	maxFee: U64
 }
 
@@ -902,6 +924,10 @@ type PreconfirmationFailureStatus {
 	reason: String!
 	txPointer: TxPointer!
 	totalGas: U64!
+	"""
+	Fee including the tip, in the smallest units of the signed transaction's fee asset.
+	If the transaction is unavailable, wait for the finalized feeAssetId.
+	"""
 	totalFee: U64!
 	transactionId: TransactionId!
 	transaction: Transaction
@@ -912,6 +938,10 @@ type PreconfirmationFailureStatus {
 type PreconfirmationSuccessStatus {
 	txPointer: TxPointer!
 	totalGas: U64!
+	"""
+	Fee including the tip, in the smallest units of the signed transaction's fee asset.
+	If the transaction is unavailable, wait for the finalized feeAssetId.
+	"""
 	totalFee: U64!
 	transactionId: TransactionId!
 	transaction: Transaction
@@ -1128,6 +1158,10 @@ type Query {
 	contractBalances(filter: ContractBalanceFilterInput!, first: Int, after: String, last: Int, before: String): ContractBalanceConnection!
 	nodeInfo: NodeInfo!
 	latestGasPrice: LatestGasPrice!
+	"""
+	Supplemental fee assets quoted by this node at the given block horizon.
+	"""
+	feeAssetQuotes(blockHorizon: U32): [FeeAssetQuote!]!
 	estimateGasPrice(
 		"""
 		Number of blocks into the future to estimate the gas price for
@@ -1381,7 +1415,14 @@ type SuccessStatus {
 	programState: ProgramState
 	receipts: [Receipt!]!
 	totalGas: U64!
+	"""
+	Exact fee paid in the smallest units of feeAssetId, including the tip.
+	"""
 	totalFee: U64!
+	"""
+	Asset in which the transaction paid its fee.
+	"""
+	feeAssetId: AssetId!
 }
 
 scalar Tai64Timestamp

@@ -90,6 +90,7 @@ fn worker_task_with_block_importer_and_db<D: ports::worker::OffChainDatabase>(
         asset_metadata_indexation_enabled: true,
         base_asset_id: Default::default(),
         shared_state: SharedState {
+            fee_asset_rates: Default::default(),
             block_height_subscription_handler: Default::default(),
             block_subscription: tokio::sync::broadcast::channel(1).0,
         },
@@ -153,6 +154,7 @@ async fn into_task_returns_before_off_chain_catch_up() {
         off_chain_database: database.clone(),
         base_asset_id: Default::default(),
         shared_state: SharedState {
+            fee_asset_rates: Default::default(),
             block_height_subscription_handler: Default::default(),
             block_subscription: tokio::sync::broadcast::channel(1).0,
         },
@@ -231,6 +233,7 @@ async fn catch_up_applies_live_successor_without_revalidation() {
         off_chain_database: database.clone(),
         base_asset_id: Default::default(),
         shared_state: SharedState {
+            fee_asset_rates: Default::default(),
             block_height_subscription_handler: Default::default(),
             block_subscription: tokio::sync::broadcast::channel(1).0,
         },
@@ -284,6 +287,7 @@ async fn catch_up_accepts_live_block_ahead_of_stale_on_chain_height() {
         off_chain_database: database.clone(),
         base_asset_id: Default::default(),
         shared_state: SharedState {
+            fee_asset_rates: Default::default(),
             block_height_subscription_handler: Default::default(),
             block_subscription: tokio::sync::broadcast::channel(1).0,
         },

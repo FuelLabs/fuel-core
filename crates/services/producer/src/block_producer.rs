@@ -35,20 +35,27 @@ use fuel_core_types::{
         Transaction,
         field::{
             InputContract,
+            MintAssetId,
             MintGasPrice,
+            Policies,
         },
+        policies::PolicyType,
     },
     fuel_types::{
         BlockHeight,
         Bytes32,
     },
     services::{
-        block_producer::Components,
+        block_producer::{
+            Components,
+            FeeAssetGasPrice,
+        },
         executor::{
             DryRunResult,
             StorageReadReplayEvent,
             UncommittedResult,
         },
+        txpool::FeeAssetPrices,
     },
     tai64::Tai64,
 };
@@ -125,6 +132,22 @@ where
     ViewProvider::LatestView: BlockProducerDatabase,
     ChainStateProvider: ChainStateInfoProvider,
 {
+    fn check_supplied_transactions(
+        &self,
+        header: &PartialBlockHeader,
+        txs: &[Transaction],
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.config
+                .fee_assets_enabled_at(header.state_transition_bytecode_version)
+                || !txs
+                    .iter()
+                    .any(|tx| tx.is_mint() || has_fee_asset_policy(tx)),
+            "Additional Mints and the FeeAsset policy are not enabled on this node"
+        );
+        Ok(())
+    }
+
     pub async fn produce_and_execute_predefined<D>(
         &self,
         predefined_block: &Block,
@@ -173,7 +196,21 @@ where
         let gas_price = *mint_tx.gas_price();
         let coinbase_recipient = mint_tx.input_contract().contract_id;
 
+        self.check_supplied_transactions(&header_to_produce, &transactions_source)?;
+        let mut fee_asset_gas_prices = std::collections::BTreeMap::new();
+        while let Some(mint) = transactions_source.last().and_then(Transaction::as_mint) {
+            fee_asset_gas_prices.insert(
+                *mint.mint_asset_id(),
+                FeeAssetGasPrice {
+                    gas_price: *mint.gas_price(),
+                    announce: true,
+                },
+            );
+            transactions_source.pop();
+        }
+
         let component = Components {
+            fee_asset_gas_prices,
             header_to_produce,
             transactions_source,
             coinbase_recipient,
@@ -201,12 +238,27 @@ where
     GasPriceProvider: GasPriceProviderConstraint,
     ChainStateProvider: ChainStateInfoProvider,
 {
+    fn fee_asset_prices(
+        &self,
+        header: &PartialBlockHeader,
+        gas_price: u64,
+    ) -> FeeAssetPrices {
+        if !self
+            .config
+            .fee_assets_enabled_at(header.state_transition_bytecode_version)
+        {
+            return Default::default();
+        }
+        self.gas_price_provider
+            .fee_asset_prices(gas_price, *header.time())
+    }
+
     /// Produces and execute block for the specified height.
     async fn produce_and_execute<TxSource, F, Deadline>(
         &self,
         height: BlockHeight,
         block_time: Tai64,
-        tx_source: impl FnOnce(u64, BlockHeight) -> F,
+        tx_source: impl FnOnce(u64, &PartialBlockHeader, Arc<FeeAssetPrices>) -> F,
         deadline: Deadline,
     ) -> anyhow::Result<UncommittedResult<Changes>>
     where
@@ -246,12 +298,14 @@ where
             .into());
         }
 
-        let source = tx_source(gas_price, next_height).await?;
         let header = self
             .new_header_with_new_da_height(block_time, &view)
             .await?;
 
+        let prices = Arc::new(self.fee_asset_prices(&header, gas_price));
+        let source = tx_source(gas_price, &header, prices.clone()).await?;
         let component = Components {
+            fee_asset_gas_prices: mint_prices(&prices),
             header_to_produce: header,
             transactions_source: source,
             coinbase_recipient: self.config.coinbase_recipient.unwrap_or_default(),
@@ -312,7 +366,9 @@ where
         self.produce_and_execute::<TxSource, _, Deadline>(
             height,
             block_time,
-            |gas_price, height| self.txpool.get_source(gas_price, height),
+            |gas_price, header, prices| {
+                self.txpool.get_source(gas_price, *header.height(), prices)
+            },
             deadline,
         )
         .await
@@ -338,7 +394,12 @@ where
         self.produce_and_execute(
             height,
             block_time,
-            |_, _| async { Ok(transactions) },
+            |_, header, _| {
+                std::future::ready(
+                    self.check_supplied_transactions(header, &transactions)
+                        .map(|()| transactions),
+                )
+            },
             (),
         )
         .await
@@ -387,6 +448,13 @@ where
             None => self.new_header(simulated_time, &view)?,
         };
 
+        anyhow::ensure!(
+            self.config
+                .fee_assets_enabled_at(header.state_transition_bytecode_version)
+                || !transactions.iter().any(has_fee_asset_policy),
+            "FeeAsset policy is not enabled on this node"
+        );
+
         let gas_price = if let Some(inner) = gas_price {
             inner
         } else {
@@ -399,6 +467,7 @@ where
         // It is deterministic from the result perspective, plus it is more performant
         // because we don't need to wait for the relayer to sync.
         let component = Components {
+            fee_asset_gas_prices: mint_prices(&self.fee_asset_prices(&header, gas_price)),
             header_to_produce: header,
             transactions_source: transactions.clone(),
             coinbase_recipient: self.config.coinbase_recipient.unwrap_or_default(),
@@ -448,6 +517,28 @@ where
         })
         .await
     }
+}
+
+fn has_fee_asset_policy(tx: &Transaction) -> bool {
+    tx.as_script()
+        .is_some_and(|script| script.policies().is_set(PolicyType::FeeAsset))
+}
+
+fn mint_prices(
+    prices: &FeeAssetPrices,
+) -> std::collections::BTreeMap<fuel_core_types::fuel_tx::AssetId, FeeAssetGasPrice> {
+    prices
+        .iter()
+        .map(|(asset, p)| {
+            (
+                *asset,
+                FeeAssetGasPrice {
+                    gas_price: p.gas_price,
+                    announce: p.announce,
+                },
+            )
+        })
+        .collect()
 }
 
 pub const NO_NEW_DA_HEIGHT_FOUND: &str = "No new da_height found";
