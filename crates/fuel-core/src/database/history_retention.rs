@@ -27,6 +27,7 @@ use crate::{
             OldTransactions,
         },
         transactions::{
+            OwnedTransactionIndexKey,
             OwnedTransactions,
             TransactionStatuses,
         },
@@ -57,15 +58,106 @@ use fuel_core_storage::{
     },
 };
 use fuel_core_types::{
+    fuel_tx::Bytes32,
     fuel_types::BlockHeight,
     tai64::Tai64,
 };
-use std::time::Duration;
+use std::time::{
+    Duration,
+    Instant,
+};
 
 /// How many block heights to delete per RocksDB commit.
 const DELETE_BATCH_HEIGHTS: usize = 64;
 
+/// How many index/status keys to delete per RocksDB commit.
+const DELETE_BATCH_KEYS: usize = DELETE_BATCH_HEIGHTS.saturating_mul(16);
+
+/// Minimum time between progress log lines for one prune phase.
+const PROGRESS_LOG_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Default RocksDB cache capacity (bytes) for the offline prune.
+///
+/// This is per database (`on_chain`, `off_chain`, ...): block cache and row cache
+/// each take one third. A tiny cache makes every point read re-fetch index and
+/// filter blocks from disk, which dominates wall time on network volumes.
+pub const DEFAULT_PRUNE_CACHE_CAPACITY: usize = 4 * 1024 * 1024 * 1024;
+
+fn count(len: usize) -> u64 {
+    u64::try_from(len).unwrap_or(u64::MAX)
+}
+
+/// Periodic progress logger for one scan or delete phase of the prune.
+///
+/// Logs a start line, one line per [`PROGRESS_LOG_INTERVAL`], and a finish line.
+/// The prune is otherwise silent for days on a large database.
+struct PhaseProgress {
+    phase: &'static str,
+    total: Option<u64>,
+    processed: u64,
+    deleted: u64,
+    started: Instant,
+    last_log: Instant,
+}
+
+impl PhaseProgress {
+    fn start(phase: &'static str, total: Option<u64>) -> Self {
+        tracing::info!(phase, ?total, "History prune phase started");
+        let now = Instant::now();
+        Self {
+            phase,
+            total,
+            processed: 0,
+            deleted: 0,
+            started: now,
+            last_log: now,
+        }
+    }
+
+    /// Records `processed` rows scanned and `deleted` rows removed since the last call.
+    /// `at` is the current block height, when the phase walks heights.
+    fn tick(&mut self, processed: u64, deleted: u64, at: Option<BlockHeight>) {
+        self.processed = self.processed.saturating_add(processed);
+        self.deleted = self.deleted.saturating_add(deleted);
+        if self.last_log.elapsed() < PROGRESS_LOG_INTERVAL {
+            return;
+        }
+        self.last_log = Instant::now();
+        let elapsed_secs = self.started.elapsed().as_secs();
+        let rate_per_sec = self.processed.checked_div(elapsed_secs).unwrap_or(0);
+        let eta_secs = self.total.and_then(|total| {
+            total
+                .saturating_sub(self.processed)
+                .checked_div(rate_per_sec)
+        });
+        tracing::info!(
+            phase = self.phase,
+            processed = self.processed,
+            total = ?self.total,
+            deleted = self.deleted,
+            at_height = ?at,
+            elapsed_secs,
+            rate_per_sec,
+            eta_secs = ?eta_secs,
+            "History prune progress"
+        );
+    }
+
+    fn finish(self) {
+        tracing::info!(
+            phase = self.phase,
+            processed = self.processed,
+            deleted = self.deleted,
+            elapsed_secs = self.started.elapsed().as_secs(),
+            "History prune phase finished"
+        );
+    }
+}
+
 /// Summary of an offline history prune (scope B).
+///
+/// `deleted_*` counters are delete operations issued. Deletes are blind (no read
+/// before delete), so a key that was already gone is still counted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HistoryPruneReport {
     /// Exclusive end of pruned height range: deleted heights are `< prune_before`.
@@ -154,8 +246,10 @@ pub fn prune_before_height(
 ) -> StorageResult<Option<BlockHeight>> {
     let mut prune_before: Option<BlockHeight> = None;
     let mut tip: Option<BlockHeight> = None;
+    let mut progress = PhaseProgress::start("scan_onchain_headers", None);
     for result in on_chain.iter_all::<FuelBlocks>(Some(IterDirection::Forward)) {
         let (height, block) = result?;
+        progress.tick(1, 0, Some(height));
         tip = Some(height);
         if block.header().time() < cutoff {
             prune_before = Some(height_after_old_block(height));
@@ -163,6 +257,7 @@ pub fn prune_before_height(
             break;
         }
     }
+    progress.finish();
     let Some(tip) = tip else {
         return Ok(None);
     };
@@ -180,8 +275,10 @@ pub fn prune_before_from_offchain_history(
 ) -> StorageResult<Option<BlockHeight>> {
     let mut prune_before: Option<BlockHeight> = None;
     let mut expected: Option<BlockHeight> = None;
+    let mut progress = PhaseProgress::start("scan_offchain_old_blocks", None);
     for result in off_chain.iter_all::<OldFuelBlocks>(Some(IterDirection::Forward)) {
         let (height, block) = result?;
+        progress.tick(1, 0, Some(height));
         if let Some(next) = expected
             && height != next
         {
@@ -194,38 +291,54 @@ pub fn prune_before_from_offchain_history(
             break;
         }
     }
+    progress.finish();
 
     Ok(prune_before)
 }
 
 /// Resume partial prune: owned-tx index rows pointing at pruned onchain blocks.
+///
+/// The prune removes a contiguous prefix of `FuelBlocks`, so a height is orphaned
+/// exactly when it is below the lowest `FuelBlocks` key still stored. Comparing
+/// against that bound replaces one random `FuelBlocks` read per index row, which
+/// was latency-bound on network volumes.
 pub fn prune_before_from_owned_index_gaps(
     on_chain: &Database<OnChain>,
     off_chain: &Database<OffChain>,
     tip: BlockHeight,
 ) -> StorageResult<Option<BlockHeight>> {
+    let Some(first_onchain_height) = on_chain
+        .iter_all_keys::<FuelBlocks>(Some(IterDirection::Forward))
+        .next()
+        .transpose()?
+    else {
+        return Ok(None);
+    };
+    let orphan_below = if first_onchain_height < tip {
+        first_onchain_height
+    } else {
+        tip
+    };
+
     let mut max_orphan_height: Option<BlockHeight> = None;
+    let mut progress = PhaseProgress::start("scan_owned_index", None);
     for result in
         off_chain.iter_all_keys::<OwnedTransactions>(Some(IterDirection::Forward))
     {
         let key = result?;
-        if key.block_height >= tip {
+        progress.tick(1, 0, Some(key.block_height));
+        if key.block_height >= orphan_below {
             continue;
         }
-        if on_chain
-            .storage::<FuelBlocks>()
-            .get(&key.block_height)?
-            .is_none()
-        {
-            max_orphan_height = max_orphan_height.map_or(Some(key.block_height), |m| {
-                Some(if key.block_height > m {
-                    key.block_height
-                } else {
-                    m
-                })
-            });
-        }
+        max_orphan_height = max_orphan_height.map_or(Some(key.block_height), |m| {
+            Some(if key.block_height > m {
+                key.block_height
+            } else {
+                m
+            })
+        });
     }
+    progress.finish();
     Ok(max_orphan_height.map(height_after_old_block))
 }
 
@@ -278,9 +391,17 @@ pub fn prune_history(
         })
         .collect::<StorageResult<Vec<_>>>()?;
 
+    let mut progress = PhaseProgress::start("delete_blocks", Some(count(heights.len())));
     for chunk in heights.chunks(DELETE_BATCH_HEIGHTS) {
+        let before = report.deleted_onchain_blocks;
         prune_height_batch(on_chain, off_chain, chunk, &mut report)?;
+        progress.tick(
+            count(chunk.len()),
+            report.deleted_onchain_blocks.saturating_sub(before),
+            chunk.last().copied(),
+        );
     }
+    progress.finish();
 
     prune_offchain_history_by_cutoff(off_chain, cutoff, prune_before, &mut report)?;
     prune_stale_transaction_statuses(off_chain, cutoff, prune_before, &mut report)?;
@@ -310,23 +431,36 @@ fn prune_offchain_history_by_cutoff(
     prune_before: BlockHeight,
     report: &mut HistoryPruneReport,
 ) -> StorageResult<()> {
-    let stale_heights: Vec<BlockHeight> = off_chain
-        .iter_all::<OldFuelBlocks>(Some(IterDirection::Forward))
-        .filter_map(|result| match result {
-            Ok((height, block)) => {
-                if height < prune_before && block.header().time() < cutoff {
-                    Some(Ok(height))
-                } else {
-                    None
-                }
-            }
-            Err(e) => Some(Err(e)),
-        })
-        .collect::<StorageResult<Vec<_>>>()?;
+    let off_chain: &Database<OffChain> = off_chain;
+    let mut progress = PhaseProgress::start("sweep_old_offchain_blocks", None);
+    let mut batch: Vec<BlockHeight> = Vec::with_capacity(DELETE_BATCH_HEIGHTS);
 
-    for chunk in stale_heights.chunks(DELETE_BATCH_HEIGHTS) {
-        prune_offchain_height_batch(off_chain, chunk, report)?;
+    // Stream the scan and delete in batches; collecting every stale height first
+    // would delay all deletes behind a full table scan.
+    for result in off_chain.iter_all::<OldFuelBlocks>(Some(IterDirection::Forward)) {
+        let (height, block) = result?;
+        let is_stale = height < prune_before && block.header().time() < cutoff;
+        progress.tick(1, 0, Some(height));
+        if is_stale {
+            batch.push(height);
+        }
+        if batch.len() >= DELETE_BATCH_HEIGHTS {
+            let before = report.deleted_old_blocks;
+            prune_offchain_height_batch(off_chain, &batch, report)?;
+            progress.tick(
+                0,
+                report.deleted_old_blocks.saturating_sub(before),
+                Some(height),
+            );
+            batch.clear();
+        }
     }
+    if !batch.is_empty() {
+        let before = report.deleted_old_blocks;
+        prune_offchain_height_batch(off_chain, &batch, report)?;
+        progress.tick(0, report.deleted_old_blocks.saturating_sub(before), None);
+    }
+    progress.finish();
 
     Ok(())
 }
@@ -373,45 +507,68 @@ fn prune_stale_transaction_statuses(
     prune_before: BlockHeight,
     report: &mut HistoryPruneReport,
 ) -> StorageResult<()> {
-    let tx_ids: Vec<_> = off_chain
-        .iter_all::<TransactionStatuses>(Some(IterDirection::Forward))
-        .filter_map(|result| match result {
-            Ok((tx_id, status)) => {
-                if should_prune_transaction_status(&status, cutoff, prune_before) {
-                    Some(Ok(tx_id))
-                } else {
-                    None
-                }
-            }
-            Err(e) => Some(Err(e)),
-        })
-        .collect::<StorageResult<Vec<_>>>()?;
+    let off_chain: &Database<OffChain> = off_chain;
+    let mut progress = PhaseProgress::start("sweep_transaction_statuses", None);
+    let mut batch: Vec<Bytes32> = Vec::with_capacity(DELETE_BATCH_KEYS);
 
-    for chunk in tx_ids.chunks(DELETE_BATCH_HEIGHTS.saturating_mul(16)) {
-        let mut transaction = StorageTransaction::transaction(
-            off_chain.as_ref(),
-            ConflictPolicy::Overwrite,
-            Default::default(),
-        );
-        for tx_id in chunk {
-            if transaction
-                .storage_as_mut::<TransactionStatuses>()
-                .take(tx_id)?
-                .is_some()
-            {
-                report.deleted_transaction_statuses =
-                    report.deleted_transaction_statuses.saturating_add(1);
-            }
+    // Stream the scan and delete in batches; the table is keyed by tx id, so this
+    // is a full scan that cannot be bounded by height.
+    for result in off_chain.iter_all::<TransactionStatuses>(Some(IterDirection::Forward))
+    {
+        let (tx_id, status) = result?;
+        progress.tick(1, 0, None);
+        if should_prune_transaction_status(&status, cutoff, prune_before) {
+            batch.push(tx_id);
         }
-        off_chain
-            .data
-            .commit_changes(None, StorageChanges::Changes(transaction.into_changes()))?;
+        if batch.len() >= DELETE_BATCH_KEYS {
+            let before = report.deleted_transaction_statuses;
+            delete_transaction_statuses(off_chain, &batch, report)?;
+            progress.tick(
+                0,
+                report.deleted_transaction_statuses.saturating_sub(before),
+                None,
+            );
+            batch.clear();
+        }
     }
+    if !batch.is_empty() {
+        let before = report.deleted_transaction_statuses;
+        delete_transaction_statuses(off_chain, &batch, report)?;
+        progress.tick(
+            0,
+            report.deleted_transaction_statuses.saturating_sub(before),
+            None,
+        );
+    }
+    progress.finish();
+    Ok(())
+}
+
+fn delete_transaction_statuses(
+    off_chain: &Database<OffChain>,
+    tx_ids: &[Bytes32],
+    report: &mut HistoryPruneReport,
+) -> StorageResult<()> {
+    let mut transaction = StorageTransaction::transaction(
+        off_chain.as_ref(),
+        ConflictPolicy::Overwrite,
+        Default::default(),
+    );
+    for tx_id in tx_ids {
+        transaction
+            .storage_as_mut::<TransactionStatuses>()
+            .remove(tx_id)?;
+        report.deleted_transaction_statuses =
+            report.deleted_transaction_statuses.saturating_add(1);
+    }
+    off_chain
+        .data
+        .commit_changes(None, StorageChanges::Changes(transaction.into_changes()))?;
     Ok(())
 }
 
 fn prune_offchain_height_batch(
-    off_chain: &mut Database<OffChain>,
+    off_chain: &Database<OffChain>,
     heights: &[BlockHeight],
     report: &mut HistoryPruneReport,
 ) -> StorageResult<()> {
@@ -429,52 +586,38 @@ fn prune_offchain_height_batch(
         Default::default(),
     );
 
+    // Blind deletes: `take` would read every key first, and those random reads
+    // dominate wall time on network volumes. Counters count delete operations.
     for (height, block) in &block_snapshots {
         let block_id = block.id();
 
         for tx_id in block.transactions() {
-            if transaction
+            transaction
                 .storage_as_mut::<TransactionStatuses>()
-                .take(tx_id)?
-                .is_some()
-            {
-                report.deleted_transaction_statuses =
-                    report.deleted_transaction_statuses.saturating_add(1);
-            }
-            if transaction
+                .remove(tx_id)?;
+            report.deleted_transaction_statuses =
+                report.deleted_transaction_statuses.saturating_add(1);
+            transaction
                 .storage_as_mut::<OldTransactions>()
-                .take(tx_id)?
-                .is_some()
-            {
-                report.deleted_old_transactions =
-                    report.deleted_old_transactions.saturating_add(1);
-            }
+                .remove(tx_id)?;
+            report.deleted_old_transactions =
+                report.deleted_old_transactions.saturating_add(1);
         }
 
-        if transaction
+        transaction
             .storage_as_mut::<FuelBlockIdsToHeights>()
-            .take(&block_id)?
-            .is_some()
-        {
-            report.deleted_block_id_index =
-                report.deleted_block_id_index.saturating_add(1);
-        }
+            .remove(&block_id)?;
+        report.deleted_block_id_index = report.deleted_block_id_index.saturating_add(1);
 
-        if transaction
+        transaction
             .storage_as_mut::<OldFuelBlocks>()
-            .take(height)?
-            .is_some()
-        {
-            report.deleted_old_blocks = report.deleted_old_blocks.saturating_add(1);
-        }
+            .remove(height)?;
+        report.deleted_old_blocks = report.deleted_old_blocks.saturating_add(1);
 
-        if transaction
+        transaction
             .storage_as_mut::<OldFuelBlockConsensus>()
-            .take(height)?
-            .is_some()
-        {
-            report.deleted_old_consensus = report.deleted_old_consensus.saturating_add(1);
-        }
+            .remove(height)?;
+        report.deleted_old_consensus = report.deleted_old_consensus.saturating_add(1);
     }
 
     off_chain
@@ -511,49 +654,33 @@ fn prune_height_batch(
             let block_id = block.id();
 
             for tx_id in block.transactions() {
-                if transaction
+                transaction
                     .storage_as_mut::<TransactionStatuses>()
-                    .take(tx_id)?
-                    .is_some()
-                {
-                    report.deleted_transaction_statuses =
-                        report.deleted_transaction_statuses.saturating_add(1);
-                }
-                if transaction
+                    .remove(tx_id)?;
+                report.deleted_transaction_statuses =
+                    report.deleted_transaction_statuses.saturating_add(1);
+                transaction
                     .storage_as_mut::<OldTransactions>()
-                    .take(tx_id)?
-                    .is_some()
-                {
-                    report.deleted_old_transactions =
-                        report.deleted_old_transactions.saturating_add(1);
-                }
+                    .remove(tx_id)?;
+                report.deleted_old_transactions =
+                    report.deleted_old_transactions.saturating_add(1);
             }
 
-            if transaction
+            transaction
                 .storage_as_mut::<FuelBlockIdsToHeights>()
-                .take(&block_id)?
-                .is_some()
-            {
-                report.deleted_block_id_index =
-                    report.deleted_block_id_index.saturating_add(1);
-            }
+                .remove(&block_id)?;
+            report.deleted_block_id_index =
+                report.deleted_block_id_index.saturating_add(1);
 
-            if transaction
+            transaction
                 .storage_as_mut::<OldFuelBlocks>()
-                .take(height)?
-                .is_some()
-            {
-                report.deleted_old_blocks = report.deleted_old_blocks.saturating_add(1);
-            }
+                .remove(height)?;
+            report.deleted_old_blocks = report.deleted_old_blocks.saturating_add(1);
 
-            if transaction
+            transaction
                 .storage_as_mut::<OldFuelBlockConsensus>()
-                .take(height)?
-                .is_some()
-            {
-                report.deleted_old_consensus =
-                    report.deleted_old_consensus.saturating_add(1);
-            }
+                .remove(height)?;
+            report.deleted_old_consensus = report.deleted_old_consensus.saturating_add(1);
         }
 
         // Bypass Modifiable height-linking: historical deletes must not advance metadata.
@@ -572,24 +699,16 @@ fn prune_height_batch(
 
         for (height, block) in &block_snapshots {
             for tx_id in block.transactions() {
-                if transaction
-                    .storage_as_mut::<Transactions>()
-                    .take(tx_id)?
-                    .is_some()
-                {
-                    report.deleted_onchain_transactions =
-                        report.deleted_onchain_transactions.saturating_add(1);
-                }
+                transaction.storage_as_mut::<Transactions>().remove(tx_id)?;
+                report.deleted_onchain_transactions =
+                    report.deleted_onchain_transactions.saturating_add(1);
             }
 
-            if transaction
+            transaction
                 .storage_as_mut::<SealedBlockConsensus>()
-                .take(height)?
-                .is_some()
-            {
-                report.deleted_onchain_consensus =
-                    report.deleted_onchain_consensus.saturating_add(1);
-            }
+                .remove(height)?;
+            report.deleted_onchain_consensus =
+                report.deleted_onchain_consensus.saturating_add(1);
         }
 
         let mut changes: Changes = transaction.into_changes();
@@ -617,35 +736,55 @@ fn prune_owned_transactions_before(
     off_chain: &mut Database<OffChain>,
     prune_before: BlockHeight,
 ) -> StorageResult<u64> {
-    let keys: Vec<_> = off_chain
-        .iter_all_keys::<OwnedTransactions>(Some(IterDirection::Forward))
-        .filter_map(|result| match result {
-            Ok(key) if key.block_height < prune_before => Some(Ok(key)),
-            Ok(_) => None,
-            Err(e) => Some(Err(e)),
-        })
-        .collect::<StorageResult<Vec<_>>>()?;
-
+    let off_chain: &Database<OffChain> = off_chain;
+    let mut progress = PhaseProgress::start("delete_owned_transactions", None);
+    let mut batch: Vec<OwnedTransactionIndexKey> = Vec::with_capacity(DELETE_BATCH_KEYS);
     let mut deleted = 0u64;
-    for chunk in keys.chunks(DELETE_BATCH_HEIGHTS.saturating_mul(16)) {
-        let mut transaction = StorageTransaction::transaction(
-            off_chain.as_ref(),
-            ConflictPolicy::Overwrite,
-            Default::default(),
-        );
-        for key in chunk {
-            if transaction
-                .storage_as_mut::<OwnedTransactions>()
-                .take(key)?
-                .is_some()
-            {
-                deleted = deleted.saturating_add(1);
-            }
+
+    // Stream the scan: keys are ordered by owner, so matches are scattered and
+    // the full key list can be billions of rows. Never hold it in memory.
+    for result in
+        off_chain.iter_all_keys::<OwnedTransactions>(Some(IterDirection::Forward))
+    {
+        let key = result?;
+        progress.tick(1, 0, Some(key.block_height));
+        if key.block_height < prune_before {
+            batch.push(key);
         }
-        off_chain
-            .data
-            .commit_changes(None, StorageChanges::Changes(transaction.into_changes()))?;
+        if batch.len() >= DELETE_BATCH_KEYS {
+            let batch_deleted = delete_owned_transactions(off_chain, &batch)?;
+            deleted = deleted.saturating_add(batch_deleted);
+            progress.tick(0, batch_deleted, None);
+            batch.clear();
+        }
     }
+    if !batch.is_empty() {
+        let batch_deleted = delete_owned_transactions(off_chain, &batch)?;
+        deleted = deleted.saturating_add(batch_deleted);
+        progress.tick(0, batch_deleted, None);
+    }
+    progress.finish();
+    Ok(deleted)
+}
+
+fn delete_owned_transactions(
+    off_chain: &Database<OffChain>,
+    keys: &[OwnedTransactionIndexKey],
+) -> StorageResult<u64> {
+    let mut transaction = StorageTransaction::transaction(
+        off_chain.as_ref(),
+        ConflictPolicy::Overwrite,
+        Default::default(),
+    );
+    for key in keys {
+        transaction
+            .storage_as_mut::<OwnedTransactions>()
+            .remove(key)?;
+    }
+    let deleted = count(keys.len());
+    off_chain
+        .data
+        .commit_changes(None, StorageChanges::Changes(transaction.into_changes()))?;
     Ok(deleted)
 }
 
