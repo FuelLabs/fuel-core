@@ -77,6 +77,11 @@ type Block {
 	consensus: Consensus!
 	transactionIds: [TransactionId!]!
 	transactions: [Transaction!]!
+	"""
+	Transactions in block order. Pass `pageInfo.endCursor` as `after` to continue.
+	Use a smaller `first` for expensive selections such as `rawPayload`.
+	"""
+	transactionsConnection(first: Int = 100, after: String): TransactionConnection!
 }
 
 type BlockConnection {
