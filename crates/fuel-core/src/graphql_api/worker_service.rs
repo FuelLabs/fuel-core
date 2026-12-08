@@ -240,7 +240,7 @@ where
         graphql_metrics().total_txs_count.set(total_tx_count as i64);
         graphql_metrics()
             .off_chain_block_height
-            .set(i64::from(*height));
+            .set(u32::from(*height) as i64);
 
         Ok(())
     }
@@ -975,7 +975,7 @@ where
     let off_chain_block_height = off_chain_database.latest_height()?.unwrap_or_default();
     graphql_metrics()
         .off_chain_block_height
-        .set(i64::from(*off_chain_block_height));
+        .set(u32::from(off_chain_block_height) as i64);
     let block_height_subscription_handler =
         block_height_subscription::Handler::new(off_chain_block_height);
     let shared_state = SharedState {
