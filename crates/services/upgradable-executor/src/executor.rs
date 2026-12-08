@@ -279,7 +279,8 @@ impl<S, R> Executor<S, R> {
         ("0-48-0", 33),
         // Changes between 0-48-1 and 0-48-4 are off-chain and don't require a state transition
         // upgrade.
-        ("0-48-4", LATEST_STATE_TRANSITION_VERSION),
+        ("0-48-4", 34),
+        ("0-48-5", LATEST_STATE_TRANSITION_VERSION),
     ];
 
     pub fn new(

@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased (see .changes folder)]
 
+## [Version 0.48.5]
+
+### Changed
+- Upgrade to [FuelVM v0.66.5](https://github.com/FuelLabs/fuel-vm/releases/tag/v0.66.5) for faster execution of common instructions. The rebuilt WASM executor uses state transition version 35.
+
 ## [Version 0.48.4]
 
 ### Breaking
