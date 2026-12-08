@@ -10,7 +10,6 @@ use super::{
     },
 };
 use crate::{
-    service::adapters::ready_signal::ReadySignal,
     fuel_core_graphql_api::{
         ports::{
             self,
@@ -38,6 +37,7 @@ use crate::{
         query_costs,
         storage::relayed_transactions::RelayedTransactionStatuses,
     },
+    service::adapters::ready_signal::ReadySignal,
 };
 use fuel_core_metrics::graphql_metrics::graphql_metrics;
 use fuel_core_services::{
