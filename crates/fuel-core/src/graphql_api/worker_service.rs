@@ -10,6 +10,7 @@ use super::{
     },
 };
 use crate::{
+    service::adapters::ready_signal::ReadySignal,
     fuel_core_graphql_api::{
         ports::{
             self,
@@ -123,6 +124,7 @@ pub(crate) struct Context<'a, TxStatusManager, BlockImporter, OnChain, OffChain>
     pub(crate) continue_on_error: bool,
     pub(crate) block_subscriptions_queue: usize,
     pub(crate) consensus_parameters: &'a ConsensusParameters,
+    pub(crate) off_chain_indexer_ready: ReadySignal,
 }
 
 /// The initialization task recovers the state of the GraphQL service database on startup.
@@ -136,6 +138,7 @@ pub struct InitializeTask<TxStatusManager, BlockImporter, OnChain, OffChain> {
     off_chain_database: OffChain,
     base_asset_id: AssetId,
     shared_state: SharedState,
+    off_chain_indexer_ready: ReadySignal,
 }
 
 #[derive(Clone)]
@@ -160,6 +163,7 @@ pub struct Task<TxStatusManager, D> {
     /// Historical catch-up. It runs in `run`, not `into_task`, so service
     /// start is not blocked on per-block re-validation.
     startup_sync: Option<StartupSync>,
+    off_chain_indexer_ready: ReadySignal,
 }
 
 struct StartupSync {
@@ -167,11 +171,6 @@ struct StartupSync {
     importer: Arc<dyn ports::worker::BlockImporter>,
     on_chain: Arc<dyn OnChainDatabase>,
 }
-
-/// Live import results held while a historical block is re-validated.
-/// The importer allows 1024 in-flight results. Staying under that leaves
-/// room for other subscribers, so block production is not stalled here.
-const CATCH_UP_LIVE_BUFFER: usize = 256;
 
 impl<TxStatusManager, D> Task<TxStatusManager, D>
 where
@@ -239,6 +238,9 @@ where
 
         // update the importer metrics after the block is successfully committed
         graphql_metrics().total_txs_count.set(total_tx_count as i64);
+        graphql_metrics()
+            .off_chain_block_height
+            .set(i64::from(*height));
 
         Ok(())
     }
@@ -271,6 +273,7 @@ where
                         "Off-chain database caught up"
                     );
                 }
+                self.off_chain_indexer_ready.send_ready_signal();
                 Ok(true)
             }
             other => {
@@ -294,18 +297,13 @@ where
         // catch-up are already executed; apply them from the stream so catch-up
         // does not fall behind by re-executing every new block.
         let mut buffered: VecDeque<SharedImportResult> = VecDeque::new();
-        let mut logged_drop = false;
 
         loop {
             if watcher.borrow().stopping() || watcher.borrow().stopped() {
                 return Ok(false);
             }
 
-            if !Self::enqueue_ready(
-                &mut self.block_importer,
-                &mut buffered,
-                &mut logged_drop,
-            )? {
+            if !Self::enqueue_ready(&mut self.block_importer, &mut buffered)? {
                 return Ok(false);
             }
 
@@ -404,7 +402,7 @@ where
                             *applied = applied.saturating_add(1);
                             break;
                         }
-                        Self::push_live(&mut buffered, block, &mut logged_drop);
+                        Self::push_live(&mut buffered, block);
                     }
                 }
             }
@@ -434,38 +432,24 @@ where
     fn enqueue_ready(
         stream: &mut BoxStream<SharedImportResult>,
         buffered: &mut VecDeque<SharedImportResult>,
-        logged_drop: &mut bool,
     ) -> anyhow::Result<bool> {
-        loop {
-            if buffered.len() >= CATCH_UP_LIVE_BUFFER {
-                break;
+        // Do not poll the live stream while blocks are already buffered but not
+        // yet applied: each held result keeps an importer permit, which applies
+        // backpressure so on-chain cannot outrun the off-chain index.
+        if !buffered.is_empty() {
+            return Ok(true);
+        }
+        match stream.next().now_or_never() {
+            Some(Some(block)) => {
+                Self::push_live(buffered, block);
             }
-            match stream.next().now_or_never() {
-                Some(Some(block)) => {
-                    Self::push_live(buffered, block, logged_drop);
-                }
-                Some(None) => return Ok(false),
-                None => break,
-            }
+            Some(None) => return Ok(false),
+            None => {}
         }
         Ok(true)
     }
 
-    fn push_live(
-        buffered: &mut VecDeque<SharedImportResult>,
-        block: SharedImportResult,
-        logged_drop: &mut bool,
-    ) {
-        if buffered.len() >= CATCH_UP_LIVE_BUFFER {
-            if !*logged_drop {
-                tracing::warn!(
-                    buffered = buffered.len(),
-                    "Off-chain catch-up is holding too many live blocks; later blocks will be re-read by height"
-                );
-                *logged_drop = true;
-            }
-            return;
-        }
+    fn push_live(buffered: &mut VecDeque<SharedImportResult>, block: SharedImportResult) {
         buffered.push_back(block);
     }
 }
@@ -860,6 +844,7 @@ where
             continue_on_error,
             base_asset_id,
             shared_state,
+            off_chain_indexer_ready,
         } = self;
 
         let target_chain_height = on_chain_database.latest_height()?;
@@ -884,6 +869,7 @@ where
             base_asset_id,
             shared_state,
             startup_sync,
+            off_chain_indexer_ready,
         })
     }
 }
@@ -983,9 +969,13 @@ where
         continue_on_error,
         block_subscriptions_queue,
         consensus_parameters,
+        off_chain_indexer_ready,
     } = context;
 
     let off_chain_block_height = off_chain_database.latest_height()?.unwrap_or_default();
+    graphql_metrics()
+        .off_chain_block_height
+        .set(i64::from(*off_chain_block_height));
     let block_height_subscription_handler =
         block_height_subscription::Handler::new(off_chain_block_height);
     let shared_state = SharedState {
@@ -1003,6 +993,7 @@ where
         continue_on_error,
         base_asset_id: *consensus_parameters.base_asset_id(),
         shared_state,
+        off_chain_indexer_ready,
     });
 
     Ok(service)

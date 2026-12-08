@@ -24,6 +24,7 @@ pub struct Label {
 pub struct GraphqlMetrics {
     // using gauges in case blocks are rolled back for any reason
     pub total_txs_count: Gauge,
+    pub off_chain_block_height: Gauge,
     requests: Family<Label, Histogram>,
     queries_complexity: Histogram,
 }
@@ -49,8 +50,16 @@ impl GraphqlMetrics {
             tx_count_gauge.clone(),
         );
 
+        let off_chain_block_height = Gauge::default();
+        registry.register(
+            "off_chain_block_height",
+            "Latest block height indexed in the GraphQL off-chain database",
+            off_chain_block_height.clone(),
+        );
+
         Self {
             total_txs_count: tx_count_gauge,
+            off_chain_block_height,
             queries_complexity,
             requests,
         }

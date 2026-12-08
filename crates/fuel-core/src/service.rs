@@ -163,11 +163,13 @@ impl FuelService {
         database.sync_aux_db_heights(shutdown_listener)?;
 
         let block_production_ready_signal = ReadySignal::new();
+        let off_chain_indexer_ready = ReadySignal::new();
 
         let (services, shared) = sub_services::init_sub_services(
             &config,
             database.clone(),
             block_production_ready_signal.clone(),
+            off_chain_indexer_ready.clone(),
         )?;
 
         let sub_services = Arc::new(services);
