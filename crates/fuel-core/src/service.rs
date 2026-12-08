@@ -544,6 +544,12 @@ impl RunnableTask for Task {
             .leader_lock
             .is_some()
             .then_some(LEADER_SHUTDOWN_GOSSIP_FLUSH);
+        // A commit that waits for a subscriber must not go through once the
+        // subscribers start to stop.
+        self.shared
+            .block_importer
+            .block_importer
+            .stop_pending_commits();
         shutdown_sub_services(self.services.as_ref(), gossip_flush).await;
 
         self.database.shutdown();
