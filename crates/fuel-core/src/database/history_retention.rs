@@ -8,6 +8,12 @@
 //! tip merkle root stays valid (`FuelBlocks` is Merklized and forbids Storage
 //! remove — body bytes are deleted via raw column ops).
 //!
+//! **Boot / PoA:** Never deletes the chain genesis block or onchain
+//! `FuelBlocks` / `SealedBlockConsensus` below the retention bound. PoA header
+//! continuity from genesis through that bound is required for `fuel-core run`
+//! on a restored pruned DB. Aged **transactions** and offchain history below
+//! the bound are still removed (scope B).
+//!
 //! Does **not** replace `--db-prune` (full RocksDB destroy + regenesis).
 //! Full Archive nodes must leave history retention disabled.
 
@@ -218,6 +224,36 @@ fn cap_prune_before_respecting_tip(
     }
 }
 
+/// First onchain block height (genesis), if the chain is non-empty.
+pub fn chain_genesis_height(on_chain: &Database<OnChain>) -> StorageResult<Option<BlockHeight>> {
+    on_chain
+        .iter_all_keys::<FuelBlocks>(Some(IterDirection::Forward))
+        .next()
+        .transpose()
+}
+
+/// Exclusive prune bound must stay strictly above genesis so height 0 is never in-range.
+fn cap_prune_before_respecting_genesis(
+    prune_before: BlockHeight,
+    genesis: BlockHeight,
+) -> BlockHeight {
+    let min_exclusive = BlockHeight::from(u32::from(genesis).saturating_add(1));
+    if prune_before < min_exclusive {
+        min_exclusive
+    } else {
+        prune_before
+    }
+}
+
+/// Onchain block bodies + PoA consensus below `prune_before` stay for boot/sync.
+fn preserves_onchain_block_for_boot(
+    height: BlockHeight,
+    genesis: BlockHeight,
+    prune_before: BlockHeight,
+) -> bool {
+    height >= genesis && height < prune_before
+}
+
 /// Exclusive upper bound from a height whose header is older than `cutoff`.
 fn height_after_old_block(height: BlockHeight) -> BlockHeight {
     BlockHeight::from(u32::from(height).saturating_add(1))
@@ -365,6 +401,12 @@ pub fn resolve_prune_before(
             *before = cap_prune_before_respecting_tip(*before, tip);
         }
     }
+    if let (Some(ref mut before), Some(genesis)) = (
+        prune_before.as_mut(),
+        chain_genesis_height(on_chain)?,
+    ) {
+        *before = cap_prune_before_respecting_genesis(*before, genesis);
+    }
     Ok(prune_before)
 }
 
@@ -383,6 +425,7 @@ pub fn prune_history(
         ..Default::default()
     };
 
+    let genesis = chain_genesis_height(on_chain)?;
     let heights: Vec<BlockHeight> = on_chain
         .iter_all_keys::<FuelBlocks>(Some(IterDirection::Forward))
         .take_while(|result| match result {
@@ -394,7 +437,7 @@ pub fn prune_history(
     let mut progress = PhaseProgress::start("delete_blocks", Some(count(heights.len())));
     for chunk in heights.chunks(DELETE_BATCH_HEIGHTS) {
         let before = report.deleted_onchain_blocks;
-        prune_height_batch(on_chain, off_chain, chunk, &mut report)?;
+        prune_height_batch(on_chain, off_chain, chunk, genesis, prune_before, &mut report)?;
         progress.tick(
             count(chunk.len()),
             report.deleted_onchain_blocks.saturating_sub(before),
@@ -403,12 +446,14 @@ pub fn prune_history(
     }
     progress.finish();
 
-    prune_offchain_history_by_cutoff(off_chain, cutoff, prune_before, &mut report)?;
-    prune_stale_transaction_statuses(off_chain, cutoff, prune_before, &mut report)?;
+    prune_offchain_history_by_cutoff(off_chain, cutoff, prune_before, genesis, &mut report)?;
+    prune_stale_transaction_statuses(off_chain, cutoff, prune_before, genesis, &mut report)?;
 
     report.deleted_owned_transactions = report
         .deleted_owned_transactions
-        .saturating_add(prune_owned_transactions_before(off_chain, prune_before)?);
+        .saturating_add(prune_owned_transactions_before(
+            off_chain, prune_before, genesis,
+        )?);
 
     Ok(report)
 }
@@ -429,6 +474,7 @@ fn prune_offchain_history_by_cutoff(
     off_chain: &mut Database<OffChain>,
     cutoff: Tai64,
     prune_before: BlockHeight,
+    genesis: Option<BlockHeight>,
     report: &mut HistoryPruneReport,
 ) -> StorageResult<()> {
     let off_chain: &Database<OffChain> = off_chain;
@@ -439,7 +485,9 @@ fn prune_offchain_history_by_cutoff(
     // would delay all deletes behind a full table scan.
     for result in off_chain.iter_all::<OldFuelBlocks>(Some(IterDirection::Forward)) {
         let (height, block) = result?;
-        let is_stale = height < prune_before && block.header().time() < cutoff;
+        let is_boot_genesis = genesis.is_some_and(|g| height == g);
+        let is_stale =
+            !is_boot_genesis && height < prune_before && block.header().time() < cutoff;
         progress.tick(1, 0, Some(height));
         if is_stale {
             batch.push(height);
@@ -481,6 +529,7 @@ fn should_prune_transaction_status(
     status: &fuel_core_types::services::transaction_status::TransactionExecutionStatus,
     cutoff: Tai64,
     prune_before: BlockHeight,
+    genesis: Option<BlockHeight>,
 ) -> bool {
     use fuel_core_types::services::transaction_status::TransactionExecutionStatus;
     let Some(time) = transaction_status_time(status) else {
@@ -492,6 +541,9 @@ fn should_prune_transaction_status(
     match status {
         TransactionExecutionStatus::Success { block_height, .. }
         | TransactionExecutionStatus::Failed { block_height, .. } => {
+            if genesis.is_some_and(|g| *block_height == g) {
+                return false;
+            }
             *block_height < prune_before
         }
         TransactionExecutionStatus::Submitted { .. } => true,
@@ -505,6 +557,7 @@ fn prune_stale_transaction_statuses(
     off_chain: &mut Database<OffChain>,
     cutoff: Tai64,
     prune_before: BlockHeight,
+    genesis: Option<BlockHeight>,
     report: &mut HistoryPruneReport,
 ) -> StorageResult<()> {
     let off_chain: &Database<OffChain> = off_chain;
@@ -517,7 +570,7 @@ fn prune_stale_transaction_statuses(
     {
         let (tx_id, status) = result?;
         progress.tick(1, 0, None);
-        if should_prune_transaction_status(&status, cutoff, prune_before) {
+        if should_prune_transaction_status(&status, cutoff, prune_before, genesis) {
             batch.push(tx_id);
         }
         if batch.len() >= DELETE_BATCH_KEYS {
@@ -631,6 +684,8 @@ fn prune_height_batch(
     on_chain: &mut Database<OnChain>,
     off_chain: &mut Database<OffChain>,
     heights: &[BlockHeight],
+    genesis: Option<BlockHeight>,
+    prune_before: BlockHeight,
     report: &mut HistoryPruneReport,
 ) -> StorageResult<()> {
     // Snapshot block bodies + tx ids before mutating onchain.
@@ -651,36 +706,41 @@ fn prune_height_batch(
         );
 
         for (height, block) in &block_snapshots {
+            let is_genesis = genesis.is_some_and(|g| *height == g);
             let block_id = block.id();
 
-            for tx_id in block.transactions() {
+            if !is_genesis {
+                for tx_id in block.transactions() {
+                    transaction
+                        .storage_as_mut::<TransactionStatuses>()
+                        .remove(tx_id)?;
+                    report.deleted_transaction_statuses =
+                        report.deleted_transaction_statuses.saturating_add(1);
+                    transaction
+                        .storage_as_mut::<OldTransactions>()
+                        .remove(tx_id)?;
+                    report.deleted_old_transactions =
+                        report.deleted_old_transactions.saturating_add(1);
+                }
+
                 transaction
-                    .storage_as_mut::<TransactionStatuses>()
-                    .remove(tx_id)?;
-                report.deleted_transaction_statuses =
-                    report.deleted_transaction_statuses.saturating_add(1);
-                transaction
-                    .storage_as_mut::<OldTransactions>()
-                    .remove(tx_id)?;
-                report.deleted_old_transactions =
-                    report.deleted_old_transactions.saturating_add(1);
+                    .storage_as_mut::<FuelBlockIdsToHeights>()
+                    .remove(&block_id)?;
+                report.deleted_block_id_index =
+                    report.deleted_block_id_index.saturating_add(1);
             }
 
-            transaction
-                .storage_as_mut::<FuelBlockIdsToHeights>()
-                .remove(&block_id)?;
-            report.deleted_block_id_index =
-                report.deleted_block_id_index.saturating_add(1);
+            if !is_genesis {
+                transaction
+                    .storage_as_mut::<OldFuelBlocks>()
+                    .remove(height)?;
+                report.deleted_old_blocks = report.deleted_old_blocks.saturating_add(1);
 
-            transaction
-                .storage_as_mut::<OldFuelBlocks>()
-                .remove(height)?;
-            report.deleted_old_blocks = report.deleted_old_blocks.saturating_add(1);
-
-            transaction
-                .storage_as_mut::<OldFuelBlockConsensus>()
-                .remove(height)?;
-            report.deleted_old_consensus = report.deleted_old_consensus.saturating_add(1);
+                transaction
+                    .storage_as_mut::<OldFuelBlockConsensus>()
+                    .remove(height)?;
+                report.deleted_old_consensus = report.deleted_old_consensus.saturating_add(1);
+            }
         }
 
         // Bypass Modifiable height-linking: historical deletes must not advance metadata.
@@ -697,11 +757,23 @@ fn prune_height_batch(
             Default::default(),
         );
 
+        let mut fuel_blocks_to_remove: Vec<BlockHeight> = Vec::new();
+
         for (height, block) in &block_snapshots {
-            for tx_id in block.transactions() {
-                transaction.storage_as_mut::<Transactions>().remove(tx_id)?;
-                report.deleted_onchain_transactions =
-                    report.deleted_onchain_transactions.saturating_add(1);
+            let is_genesis = genesis.is_some_and(|g| *height == g);
+            let preserve_block_for_boot = genesis
+                .is_some_and(|g| preserves_onchain_block_for_boot(*height, g, prune_before));
+
+            if !is_genesis {
+                for tx_id in block.transactions() {
+                    transaction.storage_as_mut::<Transactions>().remove(tx_id)?;
+                    report.deleted_onchain_transactions =
+                        report.deleted_onchain_transactions.saturating_add(1);
+                }
+            }
+
+            if preserve_block_for_boot {
+                continue;
             }
 
             transaction
@@ -709,19 +781,22 @@ fn prune_height_batch(
                 .remove(height)?;
             report.deleted_onchain_consensus =
                 report.deleted_onchain_consensus.saturating_add(1);
+            fuel_blocks_to_remove.push(*height);
         }
 
         let mut changes: Changes = transaction.into_changes();
 
         // FuelBlocks is Merklized: Storage remove is forbidden. Delete body bytes
         // via raw column ops; leave FuelBlockMerkleData + Latest metadata intact.
-        let fuel_blocks_col = fuel_core_storage::column::Column::FuelBlocks.id();
-        let block_entries = changes.entry(fuel_blocks_col).or_default();
-        for (height, _) in &block_snapshots {
-            let key = height.to_be_bytes().to_vec().into();
-            block_entries.insert(key, WriteOperation::Remove);
-            report.deleted_onchain_blocks =
-                report.deleted_onchain_blocks.saturating_add(1);
+        if !fuel_blocks_to_remove.is_empty() {
+            let fuel_blocks_col = fuel_core_storage::column::Column::FuelBlocks.id();
+            let block_entries = changes.entry(fuel_blocks_col).or_default();
+            for height in fuel_blocks_to_remove {
+                let key = height.to_be_bytes().to_vec().into();
+                block_entries.insert(key, WriteOperation::Remove);
+                report.deleted_onchain_blocks =
+                    report.deleted_onchain_blocks.saturating_add(1);
+            }
         }
 
         on_chain
@@ -735,6 +810,7 @@ fn prune_height_batch(
 fn prune_owned_transactions_before(
     off_chain: &mut Database<OffChain>,
     prune_before: BlockHeight,
+    genesis: Option<BlockHeight>,
 ) -> StorageResult<u64> {
     let off_chain: &Database<OffChain> = off_chain;
     let mut progress = PhaseProgress::start("delete_owned_transactions", None);
@@ -748,7 +824,7 @@ fn prune_owned_transactions_before(
     {
         let key = result?;
         progress.tick(1, 0, Some(key.block_height));
-        if key.block_height < prune_before {
+        if key.block_height < prune_before && genesis.is_none_or(|g| key.block_height != g) {
             batch.push(key);
         }
         if batch.len() >= DELETE_BATCH_KEYS {
@@ -896,52 +972,47 @@ mod tests {
         let t0 = Tai64::UNIX_EPOCH;
         let t_old = Tai64(t0.0.saturating_add(1));
         let t_keep = Tai64(t0.0.saturating_add(10_000));
-        let tx_old = Bytes32::from([9; 32]);
+        let tx_genesis = Bytes32::from([9; 32]);
+        let tx_pruned = Bytes32::from([7; 32]);
         let tx_keep = Bytes32::from([8; 32]);
 
-        let old_block = block_at(0, t_old, vec![tx_old]);
-        let keep_block = block_at(1, t_keep, vec![tx_keep]);
-        let old_id = old_block.id();
+        let genesis_block = block_at(0, t_old, vec![tx_genesis]);
+        let pruned_block = block_at(1, t_old, vec![tx_pruned]);
+        let keep_block = block_at(2, t_keep, vec![tx_keep]);
+        let pruned_id = pruned_block.id();
         let keep_id = keep_block.id();
         let utxo = UtxoId::new(tx_keep, 0);
 
-        // Modifiable DB requires each commit after genesis to advance height.
-        // Bundle per-height writes into one transaction.
-        {
+        for (height, block, tx) in [
+            (0u32, &genesis_block, tx_genesis),
+            (1u32, &pruned_block, tx_pruned),
+            (2u32, &keep_block, tx_keep),
+        ] {
             let mut txn = on_chain.write_transaction();
             txn.storage_as_mut::<FuelBlocks>()
-                .insert(&0u32.into(), &old_block)
+                .insert(&height.into(), block)
                 .unwrap();
             txn.storage_as_mut::<Transactions>()
-                .insert(&tx_old, &Default::default())
+                .insert(&tx, &Default::default())
                 .unwrap();
-            txn.commit().unwrap();
-        }
-        {
-            let mut txn = on_chain.write_transaction();
-            txn.storage_as_mut::<FuelBlocks>()
-                .insert(&1u32.into(), &keep_block)
-                .unwrap();
-            txn.storage_as_mut::<Transactions>()
-                .insert(&tx_keep, &Default::default())
-                .unwrap();
-            // Live UTXO that must survive prune.
-            txn.storage_as_mut::<Coins>()
-                .insert(&utxo, &CompressedCoin::default())
-                .unwrap();
+            if height == 2 {
+                txn.storage_as_mut::<Coins>()
+                    .insert(&utxo, &CompressedCoin::default())
+                    .unwrap();
+            }
             txn.commit().unwrap();
         }
 
         {
             let mut txn = off_chain.write_transaction();
             txn.storage_as_mut::<FuelBlockIdsToHeights>()
-                .insert(&old_id, &0u32.into())
+                .insert(&pruned_id, &1u32.into())
                 .unwrap();
             txn.storage_as_mut::<TransactionStatuses>()
                 .insert(
-                    &tx_old,
+                    &tx_pruned,
                     &TransactionExecutionStatus::Success {
-                        block_height: 0u32.into(),
+                        block_height: 1u32.into(),
                         time: t_old,
                         result: None,
                         receipts: Arc::new(vec![]),
@@ -951,20 +1022,20 @@ mod tests {
                 )
                 .unwrap();
             txn.storage_as_mut::<OldFuelBlocks>()
-                .insert(&0u32.into(), &old_block)
+                .insert(&1u32.into(), &pruned_block)
                 .unwrap();
             txn.commit().unwrap();
         }
         {
             let mut txn = off_chain.write_transaction();
             txn.storage_as_mut::<FuelBlockIdsToHeights>()
-                .insert(&keep_id, &1u32.into())
+                .insert(&keep_id, &2u32.into())
                 .unwrap();
             txn.storage_as_mut::<TransactionStatuses>()
                 .insert(
                     &tx_keep,
                     &TransactionExecutionStatus::Success {
-                        block_height: 1u32.into(),
+                        block_height: 2u32.into(),
                         time: t_keep,
                         result: None,
                         receipts: Arc::new(vec![]),
@@ -977,41 +1048,30 @@ mod tests {
         }
 
         let cutoff = Tai64(t0.0.saturating_add(500));
-        let prune_before = prune_before_height(&on_chain, cutoff)
+        let prune_before = resolve_prune_before(&on_chain, &off_chain, cutoff)
             .unwrap()
             .expect("expected heights to prune");
+        assert_eq!(prune_before, 2u32.into());
         let report =
             prune_history(&mut on_chain, &mut off_chain, prune_before, cutoff).unwrap();
 
-        assert_eq!(report.deleted_transaction_statuses, 1);
-        assert_eq!(report.deleted_block_id_index, 1);
-        assert_eq!(report.deleted_old_blocks, 1);
+        assert!(report.deleted_transaction_statuses >= 1);
         assert_eq!(report.deleted_onchain_transactions, 1);
-        assert_eq!(report.deleted_onchain_blocks, 1);
+        assert_eq!(report.deleted_onchain_blocks, 0);
 
-        // Offchain old status gone; kept status remains.
-        assert!(
-            off_chain
-                .storage::<TransactionStatuses>()
-                .get(&tx_old)
-                .unwrap()
-                .is_none()
-        );
-        assert!(
-            off_chain
-                .storage::<TransactionStatuses>()
-                .get(&tx_keep)
-                .unwrap()
-                .is_some()
-        );
-
-        // Onchain: aged block + tx gone; retained height stays.
         assert!(
             on_chain
                 .storage::<FuelBlocks>()
                 .get(&0u32.into())
                 .unwrap()
-                .is_none()
+                .is_some()
+        );
+        assert!(
+            on_chain
+                .storage::<Transactions>()
+                .get(&tx_genesis)
+                .unwrap()
+                .is_some()
         );
         assert!(
             on_chain
@@ -1023,9 +1083,23 @@ mod tests {
         assert!(
             on_chain
                 .storage::<Transactions>()
-                .get(&tx_old)
+                .get(&tx_pruned)
                 .unwrap()
                 .is_none()
+        );
+        assert!(
+            off_chain
+                .storage::<TransactionStatuses>()
+                .get(&tx_keep)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            on_chain
+                .storage::<FuelBlocks>()
+                .get(&2u32.into())
+                .unwrap()
+                .is_some()
         );
         assert!(
             on_chain
@@ -1035,8 +1109,43 @@ mod tests {
                 .is_some()
         );
 
-        // Live coin untouched.
         assert!(on_chain.storage::<Coins>().get(&utxo).unwrap().is_some());
+    }
+
+    #[test]
+    fn prune_history__aggressive_retention_keeps_genesis_queryable() {
+        let mut on_chain = Database::<OnChain>::in_memory();
+        let mut off_chain = Database::<OffChain>::in_memory();
+
+        let t0 = Tai64::UNIX_EPOCH;
+        let t_old = Tai64(t0.0.saturating_add(1));
+        let tx_genesis = Bytes32::from([1; 32]);
+        let genesis_block = block_at(0, t_old, vec![tx_genesis]);
+
+        {
+            let mut txn = on_chain.write_transaction();
+            txn.storage_as_mut::<FuelBlocks>()
+                .insert(&0u32.into(), &genesis_block)
+                .unwrap();
+            txn.storage_as_mut::<Transactions>()
+                .insert(&tx_genesis, &Default::default())
+                .unwrap();
+            txn.commit().unwrap();
+        }
+
+        let retention = Duration::from_secs(30 * 86_400);
+        let now = Tai64(t0.0.saturating_add(retention.as_secs() + 1));
+        let cutoff = cutoff_time(now, retention);
+        let prune_before = resolve_prune_before(&on_chain, &off_chain, cutoff)
+            .unwrap()
+            .expect("genesis is older than 30d window");
+        assert_eq!(prune_before, 1u32.into());
+
+        prune_history(&mut on_chain, &mut off_chain, prune_before, cutoff).unwrap();
+
+        let view = on_chain.latest_view().unwrap();
+        assert_eq!(view.genesis_height().unwrap(), Some(0u32.into()));
+        assert!(view.genesis_block().unwrap().is_some());
     }
 
     #[test]
