@@ -418,7 +418,7 @@ pub type ConsensusParametersVersion = u32;
 pub type StateTransitionBytecodeVersion = u32;
 
 /// Local prototype STF introducing the FeeAsset policy and per-asset Mints.
-pub const FEE_ASSET_STATE_TRANSITION_VERSION: StateTransitionBytecodeVersion = 35;
+pub const FEE_ASSET_STATE_TRANSITION_VERSION: StateTransitionBytecodeVersion = 36;
 /// The latest version of the state transition bytecode.
 pub const LATEST_STATE_TRANSITION_VERSION: StateTransitionBytecodeVersion =
     FEE_ASSET_STATE_TRANSITION_VERSION;

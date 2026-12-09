@@ -15,13 +15,13 @@ The first test produces one block containing an ETH payment, a successful FUEL p
 
 Set `FUEL_ALWAYS_USE_WASM=1` when running the second command to exercise the embedded WebAssembly executor. The integration test `da_compression_restores_both_mint_pointers_and_block_id` checks the same block-ID property after a two-Mint DA round trip.
 
-For your own local network on STF 35 or later, set `FUEL_ASSET_ID` to the network's canonical FUEL ID, run `fuel-core run --enable-fee-assets --fee-asset-rate "${FUEL_ASSET_ID}=5"` and fund the signing address with that asset. Repeat `--fee-asset-rate` for additional assets. Here, 5 means five atomic units of the fee asset per atomic unit of the base asset. The test fixture uses a synthetic asset ID. With on-demand block production, produce one positive-base-price block to publish the first quote.
+For your own local network on STF 36 or later, set `FUEL_ASSET_ID` to the network's canonical FUEL ID, run `fuel-core run --enable-fee-assets --fee-asset-rate "${FUEL_ASSET_ID}=5"` and fund the signing address with that asset. Repeat `--fee-asset-rate` for additional assets. Here, 5 means five atomic units of the fee asset per atomic unit of the base asset. The test fixture uses a synthetic asset ID. With on-demand block production, produce one positive-base-price block to publish the first quote.
 
 After inclusion, both `SuccessStatus` and `FailureStatus` expose `totalFee`, the exact amount charged including the tip, in the smallest units of `feeAssetId`. Wallets display it with that asset's decimals and symbol. Without a `FeeAsset` policy the denomination is the chain's base asset.
 
 Preconfirmation `totalFee` uses the same units. Read the asset from the Change output selected by the signed transaction’s `FeeAsset` policy. If the transaction is unavailable, wait for the finalized `feeAssetId` before displaying the fee.
 
-Producer and follower RPCs with `--enable-fee-assets` expose rates published on chain once STF 35 is active. With the flag off, `feeAssetQuotes` returns an empty list. The two rate fields are the fee asset gas price and base gas price from the most recent positive-base-price Mint pair. Their quotient is the exchange rate.
+Producer and follower RPCs with `--enable-fee-assets` expose rates published on chain once STF 36 is active. With the flag off, `feeAssetQuotes` returns an empty list. The two rate fields are the fee asset gas price and base gas price from the most recent positive-base-price Mint pair. Their quotient is the exchange rate.
 
 ```graphql
 {
@@ -32,7 +32,7 @@ Producer and follower RPCs with `--enable-fee-assets` expose rates published on 
 
 ## Testnet producer settings
 
-Roll out the binary with `--enable-fee-assets` omitted. Local admission then accepts only implicit base-asset fees, and the producer creates a single base-asset Mint even with rates configured. Peer block validation and mandatory L1 inclusion always follow the active STF. Upgrade block readers before the first producer opts in on STF 35. If the network's L1 contract can relay signed transactions carrying `FeeAsset`, upgrade readers before activating STF 35. To serve quotes from a follower, run it with `--poa-instant=false --enable-fee-assets`.
+Roll out the binary with `--enable-fee-assets` omitted. Local admission then accepts only implicit base-asset fees, and the producer creates a single base-asset Mint even with rates configured. Peer block validation and mandatory L1 inclusion always follow the active STF. Upgrade block readers before the first producer opts in on STF 36. If the network's L1 contract can relay signed transactions carrying `FeeAsset`, upgrade readers before activating STF 36. To serve quotes from a follower, run it with `--poa-instant=false --enable-fee-assets`.
 
 Pass the following JSON file to `fuel-core run --enable-fee-assets --fee-asset-price-feed <path>` to price canonical testnet FUEL using the O2 testnet proxy. The base asset comes from the chain's consensus parameters. The feed IDs below are the testnet faucet markets with live records. The key in `assets` is the canonical token the wallet spends.
 
