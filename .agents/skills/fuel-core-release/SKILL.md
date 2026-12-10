@@ -16,7 +16,7 @@ Then use `ask_question` (or ask directly if a question needs freeform input like
 
 1. **Branching model**:
    - Standard release from `master` (Recommended for current minor/patch series)
-   - Backport / hotfix patch release from an existing `release/vX.Y.Z` branch
+   - Backport / hotfix patch release from the prior release ref of an older series (e.g. `release/v0.47.3` / tag `v0.47.3` for `v0.47.4`)
 2. **Target version (`X.Y.Z`)**: Suggest the next patch and next minor based on `Cargo.toml`.
 3. **Protocol scope**:
    - Off-chain-only release (reuses `LATEST_STATE_TRANSITION_VERSION`)
@@ -32,11 +32,37 @@ Then use `ask_question` (or ask directly if a question needs freeform input like
 
 ## Step 2: Prepare branch and audit scope
 
-1. Confirm working tree is clean. Check out and pull the confirmed base (`master` or target `release/vX.Y.Z`), then create `release/vX.Y.Z`.
-2. Inspect `.changes/{breaking,added,changed,fixed,removed}/*.md` and `git log <last-tag>..HEAD --oneline`.
-3. Cross-check scope: if the user picked **off-chain-only**, verify commits since `<last-tag>` did not modify `fuel-vm*`, `crates/services/executor`, `crates/services/upgradable-executor/wasm-executor`, or on-chain consensus types. If they did, pause and re-confirm scope with the user.
+Set `PREV` to the prior release tag in the same series (e.g. `v0.48.4` for `v0.48.5`, `v0.47.3` for `v0.47.4`).
 
-**Done when:** Clean release branch is checked out and release scope matches commits since the prior tag.
+1. Confirm working tree is clean, then create the new branch:
+   - *Standard*: `git checkout master && git pull && git checkout -b release/vX.Y.Z`. The release PR targets `master`.
+   - *Backport*: branch from the prior release ref, not from `master` and not from the not-yet-existing new branch:
+     ```bash
+     git fetch origin --tags
+     git checkout -b release/vX.Y.Z origin/release/vA.B.C   # or "$PREV" if no release branch exists
+     git push -u origin release/vX.Y.Z
+     ```
+     Land each fix on `release/vX.Y.Z` via a cherry-pick PR (`git cherry-pick -x <sha>`) whose base is `release/vX.Y.Z` (e.g. [#3273](https://github.com/FuelLabs/fuel-core/pull/3273)). Version-bump commits go directly on `release/vX.Y.Z` too.
+2. Inspect `.changes/{breaking,added,changed,fixed,removed}/*.md` and `git log "$PREV"..HEAD --oneline`.
+3. Run the **scope audit** below. Run it again after Step 3, because the release PR itself may bump dependencies (e.g. `v0.48.5` bumped FuelVM `0.66.4` → `0.66.5` in the release PR).
+
+### Scope audit (release candidate vs. `$PREV`)
+
+`git diff "$PREV"` compares against the working tree, so it includes uncommitted release-PR edits.
+
+```bash
+# Executor / on-chain code paths
+git diff --stat "$PREV" -- crates/services/executor crates/services/upgradable-executor/wasm-executor
+# FuelVM manifest pin (FuelVM is imported as `fuel-vm-private`)
+git diff "$PREV" -- Cargo.toml | grep -E '^[-+].*fuel-(vm-private|tx|asm|types|crypto|merkle|storage)\b'
+# Resolved FuelVM-family versions in the lockfile
+R='^name = "fuel-(vm|tx|asm|types|crypto|merkle|storage)"$'
+diff <(git show "$PREV":Cargo.lock | grep -A1 -E "$R") <(grep -A1 -E "$R" Cargo.lock)
+```
+
+If the user picked **off-chain-only** and any of these show changes (executor paths, `fuel-vm-private` version, resolved `fuel-vm`/`fuel-tx`/... versions, or on-chain consensus types), pause and re-confirm scope with the user. Treat a FuelVM version change as an STF upgrade unless a maintainer confirms otherwise (`v0.48.1`: 33 → 34; `v0.48.5`: 34 → 35).
+
+**Done when:** Release branch exists on the correct base and the scope audit matches the confirmed protocol scope.
 
 ## Step 3: Update versions, executor mapping, lockfiles, and changelog
 
@@ -56,7 +82,9 @@ Then use `ask_question` (or ask directly if a question needs freeform input like
    - *Manual mode*: Insert `## [Version X.Y.Z]` directly under `## [Unreleased (see .changes folder)]` in `CHANGELOG.md` (sections in order: `Breaking`, `Added`, `Changed`, `Fixed`, `Removed`, items sorted numerically by PR number), and delete processed `.changes/*/*.md` files (keep `.gitkeep`).
    - *Automated mode*: Leave `.changes/*/*.md` and `CHANGELOG.md` untouched so `create_version.yml` generates them on `pr release`.
 
-**Done when:** Version strings, `CRATE_VERSIONS`, lockfiles, STF/chainspec (if STF release), and changelog state match the confirmed parameters.
+5. Re-run the Step 2 scope audit against the edited tree.
+
+**Done when:** Version strings, `CRATE_VERSIONS`, lockfiles, STF/chainspec (if STF release), and changelog state match the confirmed parameters, and the re-run scope audit still matches the confirmed protocol scope.
 
 ## Step 4: Verify locally
 
@@ -93,18 +121,24 @@ cargo test --manifest-path version-compatibility/Cargo.toml --workspace --locked
 ## Step 5: Open release PR and shepherd CI
 
 1. Ask user confirmation before committing, pushing `release/vX.Y.Z`, and opening the PR.
-2. Open the PR targeting the base branch:
+2. Open the PR:
+   - *Standard*: head `release/vX.Y.Z`, base `master`. Merged after review.
+   - *Backport*: comparison PR with head `release/vX.Y.Z`, base the prior release branch (e.g. `release/v0.47.3`), titled `[DO NOT MERGE] Release vX.Y.Z` (e.g. [#3267](https://github.com/FuelLabs/fuel-core/pull/3267)). It exists only for review and PR CI. **Never merge it**; close it after the release is published.
    - Always attach label `no changelog`.
    - For automated changelog mode, use `.github/PULL_REQUEST_TEMPLATE/bump_version.md` (`## Version X.Y.Z` in body), attach `pr release`, and pull the bot commit once `create_version.yml` pushes `Generate changelog for v.X.Y.Z`.
 3. Monitor PR CI until `check-changelog`, `rustfmt`, `lint-toml-files`, `prevent-openssl`, `cargo-verifications`, `publish-crates-check`, and integration suites pass.
-4. Wait for maintainer review/merge. Stop here if the user selected **Prepare release PR only**.
+4. Wait for maintainer review (and merge, for standard releases). Stop here if the user selected **Prepare release PR only**.
+5. Identify the **tag commit** and confirm a successful `CI` run for that exact SHA:
+   - *Standard*: the merge commit on `master`; the post-merge `push` `CI` run covers it.
+   - *Backport*: the head of `release/vX.Y.Z` (`git rev-parse origin/release/vX.Y.Z`). `ci.yml` only runs `push` CI on `master`, so do not wait for a push run. Accept either the comparison PR's CI run, if its head SHA equals the tag commit, or a manual run: `gh workflow run ci.yml --ref release/vX.Y.Z`.
+   - Check with `gh run list --workflow ci.yml --commit <sha>`.
 
-**Done when:** Release PR is merged and the post-merge push `CI` run on the target commit is green.
+**Done when:** Reviews are complete, the tag commit is identified, and a `CI` run for that exact SHA is green.
 
 ## Step 6: Publish GitHub Release and verify artifacts
 
 1. Ask user confirmation before publishing the GitHub Release (`on: release: types: [published]` immediately publishes crates to crates.io, uploads release binaries, and pushes Docker images).
-2. Create and publish GitHub Release `vX.Y.Z` targeting the merged commit (tag `vX.Y.Z` must match `Cargo.toml` `workspace.package.version` per `.github/workflows/scripts/verify_tag.sh`).
+2. Create and publish GitHub Release `vX.Y.Z` targeting the tag commit from Step 5 (`gh release create vX.Y.Z --target <sha>`; tag `vX.Y.Z` must match `Cargo.toml` `workspace.package.version` per `.github/workflows/scripts/verify_tag.sh`). For backports, close the `[DO NOT MERGE]` comparison PR afterwards.
 3. Monitor the `release`-triggered `CI` and `Docker Images` workflow runs and verify every artifact:
    - `verify-tag-version` and `verifications-complete` passed.
    - `publish-crates` succeeded (typically 30–60 minutes due to `publish-delay: 60000`).
@@ -115,6 +149,19 @@ cargo test --manifest-path version-compatibility/Cargo.toml --workspace --locked
      - `fuel-core-X.Y.Z-aarch64-apple-darwin.tar.gz`
      (`publish-fuel-core-binary` uses `continue-on-error: true`, so never rely solely on a green workflow badge.)
    - `Docker Images` succeeded for `fuel-core`, `fuel-core-debug`, and `fuel-core-e2e-client`.
-4. If STF was bumped, remind the user that activating the new `StateTransitionBytecodeVersion` on live networks is a separate upgrade step.
+4. If `publish-crates` fails partway (some crates published, others not), recover as follows:
+   - Keep tag `vX.Y.Z` on the same commit. Do not delete, move, or re-create the tag or release.
+   - Read the failed job logs and diagnose. For recoverable failures (rate limits, registry or network errors, timeouts), re-run the failed job on the same run: `gh run rerun <run-id> --failed`. `v0.48.5` needed four attempts.
+   - If the fix needs source changes after any crate is already on crates.io, stop and cut a new patch release (`vX.Y.Z+1`). Published crate versions cannot be overwritten.
+   - Before calling it done, confirm every expected crate is published at `X.Y.Z` (34 for `v0.48.5`):
+     ```bash
+     cargo metadata --no-deps --format-version 1 \
+       | jq -r '.packages[] | select(.publish != []) | .name' \
+       | while read c; do
+           curl -sf -A fuel-core-release-check "https://crates.io/api/v1/crates/$c/X.Y.Z" >/dev/null \
+             && echo "ok      $c" || echo "MISSING $c"
+         done
+     ```
+5. If STF was bumped, remind the user that activating the new `StateTransitionBytecodeVersion` on live networks is a separate upgrade step.
 
-**Done when:** GitHub Release `vX.Y.Z` is published and crates.io, all 4 binary tarballs, and Docker images are verified.
+**Done when:** GitHub Release `vX.Y.Z` is published and every expected crate on crates.io, all 4 binary tarballs, and Docker images are verified.
