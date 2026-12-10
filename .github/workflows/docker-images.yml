@@ -102,7 +102,7 @@ jobs:
   # duplicate of publish-docker-image, but with profiling features enabled
   # this is split into a separate action since it takes longer to build
   publish-docker-image-profiling:
-    runs-on: ${{ vars.LARGE_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
