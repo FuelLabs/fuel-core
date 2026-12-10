@@ -25,32 +25,43 @@ env:
 
 jobs:
   publish-docker-image:
-    runs-on: warp-ubuntu-latest-x64-2x
     permissions:
       contents: read
       packages: write
       id-token: write
+    # Native per-arch builds (ubuntu-latest + ubuntu-24.04-arm) and a manifest merge
+    # via the shared FuelLabs workflow. Pushes to GHCR; ECR Public is mirrored below.
+    uses: FuelLabs/github-actions/.github/workflows/docker-build-push.yml@c2b9e5cd3e20180538f1b2d2841636e85eddfab4
+    secrets:
+      REGISTRY_USERNAME: ${{ github.repository_owner }}
+      REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+    with:
+      auth-mode: registry-login
+      registry: ghcr.io
+      build-backend: native
+      runs-on: ubuntu-latest
+      runs-on-amd64: ubuntu-latest
+      runs-on-arm64: ubuntu-24.04-arm
+      platforms: linux/amd64,linux/arm64
+      docker-context: .
+      dockerfile: deployment/Dockerfile
+      image: ghcr.io/fuellabs/fuel-core
+      digest-artifact-key: fuel-core
+      tags: |
+        type=sha
+        type=ref,event=tag
+        type=semver,pattern={{raw}}
+        type=raw,value=sha-{{sha}}-{{date 'YYYYMMDDhhmmss'}}
+        type=raw,value=latest,enable={{is_default_branch}}
+
+  mirror-docker-image-ecr-public:
+    needs: publish-docker-image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
     steps:
-      - name: Setup environment
-        run: |
-          echo "REGISTRY_URL=${REGISTRY@L}/${GIT_REPO@L}" >>${GITHUB_ENV}
-
-      - name: Checkout repository
-        uses: actions/checkout@v6
-
-      - name: Log in to the ghcr.io registry
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Log in to the docker.io registry
-        uses: docker/login-action@v3
-        with:
-          username: fuellabs
-          password: ${{ secrets.DOCKER_IO_READ_ONLY_TOKEN }}
-
       - name: Configure AWS credentials for ECR publishing
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -63,40 +74,35 @@ jobs:
         with:
           registry-type: public
 
-      - name: Docker meta
-        id: meta
-        uses: docker/metadata-action@v5
+      - name: Log in to the ghcr.io registry
+        uses: docker/login-action@v3
         with:
-          images: |
-            ${{ env.REGISTRY_URL }}
-            ${{ steps.login-ecr-public.outputs.registry }}/${{ env.AWS_ECR_ORG }}/${{ env.GIT_REPO_NAME }}
-          tags: |
-            type=sha
-            type=ref,event=tag
-            type=semver,pattern={{raw}}
-            type=raw,value=sha-{{sha}}-{{date 'YYYYMMDDhhmmss'}}
-            type=raw,value=latest,enable={{is_default_branch}}
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & Publish Docker image
-        id: build
-        uses: Warpbuilds/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          file: deployment/Dockerfile
-          profile-name: "fuel-core-builder" # manually set up in WarpBuild
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
-      - name: Inspect image
+      - name: Copy multi-arch manifest to ECR Public
+        env:
+          SRC: ${{ needs.publish-docker-image.outputs.image }}
+          DIGEST: ${{ needs.publish-docker-image.outputs.digest }}
+          METADATA: ${{ needs.publish-docker-image.outputs.metadata }}
+          DST: ${{ steps.login-ecr-public.outputs.registry }}/${{ env.AWS_ECR_ORG }}/${{ env.GIT_REPO_NAME }}
         run: |
-          docker buildx imagetools inspect ${{ env.REGISTRY_URL }}:${{ steps.meta.outputs.version }}
+          set -euo pipefail
+          args=()
+          while IFS= read -r tag; do
+            args+=(-t "${DST}:${tag#"${SRC}:"}")
+          done < <(jq -r '.tags[]' <<< "${METADATA}")
+          docker buildx imagetools create "${args[@]}" "${SRC}@${DIGEST}"
+          docker buildx imagetools inspect "${DST}:$(jq -r '.labels["org.opencontainers.image.version"]' <<< "${METADATA}")"
 
   # duplicate of publish-docker-image, but with profiling features enabled
   # this is split into a separate action since it takes longer to build
   publish-docker-image-profiling:
-    runs-on: warp-ubuntu-latest-x64-16x
+    runs-on: ${{ vars.LARGE_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
       packages: write
@@ -151,9 +157,15 @@ jobs:
             type=raw,value=sha-{{sha}}-{{date 'YYYYMMDDhhmmss'}}
             type=raw,value=latest,enable={{is_default_branch}}
 
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker system prune -af
+          df -h /
+
       - name: Setup Rust build cache
         id: cache
-        uses: WarpBuilds/cache@v1
+        uses: actions/cache@v4
         with:
           path: |
             home-cargo-bin
@@ -190,7 +202,7 @@ jobs:
           cache-to: type=registry,ref=${{ env.REGISTRY_URL }}-build-cache-debug:latest,mode=max,image-manifest=true,oci-mediatypes=true
 
   publish-e2e-client-docker-image:
-    runs-on: warp-ubuntu-latest-x64-4x
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
@@ -245,9 +257,15 @@ jobs:
             type=raw,value=sha-{{sha}}-{{date 'YYYYMMDDhhmmss'}}
             type=raw,value=latest,enable={{is_default_branch}}
 
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker system prune -af
+          df -h /
+
       - name: Setup Rust build cache
         id: cache
-        uses: WarpBuilds/cache@v1
+        uses: actions/cache@v4
         with:
           path: |
             home-cargo-bin
@@ -287,7 +305,7 @@ jobs:
     if: startsWith(github.head_ref, 'preview/')
     needs:
       - publish-docker-image
-    runs-on: warp-ubuntu-latest-x64-4x
+    runs-on: ubuntu-latest
     steps:
       - name: Set Environment Variables
         run: |
