@@ -16,6 +16,7 @@ use crate::{
     graphql_api,
     schema::{
         ReadViewProvider,
+        connection_complexity,
         scalars::{
             BlockId,
             Signature,
@@ -36,7 +37,10 @@ use async_graphql::{
     Union,
     connection::{
         Connection,
+        CursorType,
+        Edge,
         EmptyFields,
+        OpaqueCursor,
     },
 };
 use fuel_core_storage::{
@@ -57,11 +61,14 @@ use fuel_core_types::{
 use futures::{
     Stream,
     StreamExt,
-    TryStreamExt,
 };
 use tokio_stream::wrappers::BroadcastStream;
 
 pub struct Block(pub(crate) CompressedBlock);
+
+const DEFAULT_BLOCK_TRANSACTIONS_PAGE_SIZE: i32 = 100;
+
+type BlockTransactionCursor = OpaqueCursor<(fuel_types::Bytes32, usize)>;
 
 pub struct Header(pub(crate) BlockHeader);
 
@@ -143,29 +150,67 @@ impl Block {
         &self,
         ctx: &Context<'_>,
     ) -> async_graphql::Result<Vec<Transaction>> {
-        let query = ctx.read_view()?;
-        let tx_ids = futures::stream::iter(self.0.transactions().iter().copied());
-
-        let result = tx_ids
-            .chunks(query.batch_size)
-            .filter_map(move |tx_ids: Vec<TxId>| {
-                let async_query = query.as_ref().clone();
-                async move {
-                    let txs = async_query.transactions(tx_ids.clone()).await;
-                    let txs = txs
-                        .into_iter()
-                        .zip(tx_ids)
-                        .map(|(r, tx_id)| r.map(|tx| Transaction::from_tx(tx_id, tx)));
-
-                    Some(futures::stream::iter(txs))
-                }
-            })
-            .flatten()
-            .try_collect()
-            .await?;
-
-        Ok(result)
+        load_transactions(ctx.read_view()?.as_ref(), self.0.transactions()).await
     }
+
+    /// Transactions in block order. Pass `pageInfo.endCursor` as `after` to continue.
+    /// Use a smaller `first` for expensive selections such as `rawPayload`.
+    #[graphql(complexity = "{
+        let count = first.unwrap_or(DEFAULT_BLOCK_TRANSACTIONS_PAGE_SIZE)
+            .clamp(1, i32::from(u16::MAX)) as usize;
+        connection_complexity(count, query_costs().tx_get, child_complexity, 0)?
+    }")]
+    async fn transactions_connection(
+        &self,
+        ctx: &Context<'_>,
+        #[graphql(default_with = "Some(DEFAULT_BLOCK_TRANSACTIONS_PAGE_SIZE)")]
+        first: Option<i32>,
+        after: Option<String>,
+    ) -> async_graphql::Result<Connection<BlockTransactionCursor, Transaction>> {
+        let first =
+            usize::try_from(first.unwrap_or(DEFAULT_BLOCK_TRANSACTIONS_PAGE_SIZE))
+                .map_err(|_| async_graphql::Error::new("`first` must be non-negative"))?;
+        let block_id = self.0.header().id().into();
+        let tx_ids = self.0.transactions();
+        let start = if let Some(after) = after {
+            let OpaqueCursor((cursor_block_id, position)) =
+                BlockTransactionCursor::decode_cursor(&after).map_err(|_| {
+                    async_graphql::Error::new("Invalid block transaction cursor")
+                })?;
+            if cursor_block_id != block_id || position >= tx_ids.len() {
+                return Err(async_graphql::Error::new(
+                    "Invalid block transaction cursor",
+                ));
+            }
+            position.saturating_add(1)
+        } else {
+            0
+        };
+        let end = start.saturating_add(first).min(tx_ids.len());
+        let mut connection = Connection::new(start != 0, end < tx_ids.len());
+        let transactions =
+            load_transactions(ctx.read_view()?.as_ref(), &tx_ids[start..end]).await?;
+        connection.edges.extend(
+            (start..end)
+                .zip(transactions)
+                .map(|(position, tx)| Edge::new(OpaqueCursor((block_id, position)), tx)),
+        );
+        Ok(connection)
+    }
+}
+
+async fn load_transactions(
+    query: &ReadView,
+    tx_ids: &[TxId],
+) -> async_graphql::Result<Vec<Transaction>> {
+    let mut transactions = Vec::with_capacity(tx_ids.len());
+    for batch in tx_ids.chunks(query.batch_size) {
+        let results = query.transactions(batch.to_vec()).await;
+        for (&tx_id, tx) in batch.iter().zip(results) {
+            transactions.push(Transaction::from_tx(tx_id, tx?));
+        }
+    }
+    Ok(transactions)
 }
 
 #[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
@@ -299,9 +344,10 @@ impl BlockQuery {
             .into_api_result()
     }
 
-    #[graphql(complexity = "{\
-        (query_costs().block_header + child_complexity) \
-        * (first.unwrap_or_default() as usize + last.unwrap_or_default() as usize) \
+    #[graphql(complexity = "{
+        let count = first.unwrap_or_default().max(0) as usize
+            + last.unwrap_or_default().max(0) as usize;
+        connection_complexity(count, query_costs().block_header, child_complexity, 0)?
     }")]
     async fn blocks(
         &self,

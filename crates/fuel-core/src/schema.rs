@@ -10,6 +10,8 @@ use async_graphql::{
     OutputType,
     Schema,
     SchemaBuilder,
+    ServerError,
+    ServerResult,
     connection::{
         Connection,
         CursorType,
@@ -94,6 +96,19 @@ pub fn build_schema() -> CoreSchemaBuilder {
         Subscription::default(),
         ["TransactionConnection", "MessageConnection"],
     )
+}
+
+fn connection_complexity(
+    page_size: usize,
+    item_cost: usize,
+    child_complexity: usize,
+    base_cost: usize,
+) -> ServerResult<usize> {
+    item_cost
+        .checked_add(child_complexity)
+        .and_then(|cost| cost.checked_mul(page_size))
+        .and_then(|cost| cost.checked_add(base_cost))
+        .ok_or_else(|| ServerError::new("Query is too complex.", None))
 }
 
 async fn query_pagination<F, Entries, SchemaKey, SchemaValue>(
@@ -239,5 +254,16 @@ impl<'a> ReadViewProvider for Context<'a> {
             let read_view: &ReadView = self.data_unchecked();
             Ok(Cow::Borrowed(read_view))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::connection_complexity;
+
+    #[test]
+    fn connection_complexity_rejects_overflow() {
+        assert_eq!(connection_complexity(2, 200, 1, 100).unwrap(), 502);
+        assert!(connection_complexity(2, 200, usize::MAX / 2, 100).is_err());
     }
 }
