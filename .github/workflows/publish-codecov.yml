@@ -21,7 +21,7 @@ env:
 jobs:
   publish-codecov:
     name: Publish code coverage report on GitHub pages branch
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions: # Write access to push changes to pages
       contents: write
     steps:

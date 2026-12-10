@@ -56,7 +56,7 @@ jobs:
 
   mirror-docker-image-ecr-public:
     needs: publish-docker-image
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: read
@@ -102,7 +102,7 @@ jobs:
   # duplicate of publish-docker-image, but with profiling features enabled
   # this is split into a separate action since it takes longer to build
   publish-docker-image-profiling:
-    runs-on: ${{ vars.LARGE_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.LARGE_RUNNER || 'ubuntu-24.04' }}
     permissions:
       contents: read
       packages: write
@@ -202,7 +202,7 @@ jobs:
           cache-to: type=registry,ref=${{ env.REGISTRY_URL }}-build-cache-debug:latest,mode=max,image-manifest=true,oci-mediatypes=true
 
   publish-e2e-client-docker-image:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
@@ -305,7 +305,7 @@ jobs:
     if: startsWith(github.head_ref, 'preview/')
     needs:
       - publish-docker-image
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Set Environment Variables
         run: |
