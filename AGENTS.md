@@ -40,3 +40,7 @@ Keep `RUST_VERSION_FMT` in sync with `.github/workflows/ci.yml` (`env.RUST_VERSI
 ## Domain / readiness language
 
 See `CONTEXT.md` for Ready vs Health, Height Gap, and Max Sync Height Diff.
+
+## Releases
+
+See `docs/developers/releasing.md` for the human release runbook, or invoke the `fuel-core-release` skill (`.agents/skills/fuel-core-release/SKILL.md`) when preparing, bumping, or publishing a `fuel-core` release.
