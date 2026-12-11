@@ -1,9 +1,15 @@
 use crate::global_registry;
-use prometheus_client::metrics::gauge::Gauge;
+use prometheus_client::metrics::{
+    family::Family,
+    gauge::Gauge,
+};
 use std::sync::OnceLock;
+type FeedGauge = Family<Vec<(String, String)>, Gauge>;
 
 #[derive(Debug)]
 pub struct GasPriceMetrics {
+    feed_age: FeedGauge,
+    feed_stale: FeedGauge,
     pub real_gas_price: Gauge,
     pub exec_gas_price: Gauge,
     pub da_gas_price: Gauge,
@@ -28,6 +34,8 @@ impl Default for GasPriceMetrics {
         let recorded_height = Gauge::default();
 
         let metrics = GasPriceMetrics {
+            feed_age: Default::default(),
+            feed_stale: Default::default(),
             real_gas_price,
             exec_gas_price,
             da_gas_price,
@@ -40,6 +48,16 @@ impl Default for GasPriceMetrics {
         };
 
         let mut registry = global_registry().registry.lock();
+        registry.register(
+            "fee_asset_feed_age_seconds",
+            "Age of the older feed record; -1 when missing",
+            metrics.feed_age.clone(),
+        );
+        registry.register(
+            "fee_asset_feed_stale",
+            "Fee asset feed missing or stale",
+            metrics.feed_stale.clone(),
+        );
         registry.register(
             "gas_price_service_real_gas_price",
             "The real gas price used on the most recent block",
@@ -95,4 +113,14 @@ static GAS_PRICE_METRICS: OnceLock<GasPriceMetrics> = OnceLock::new();
 
 pub fn gas_price_metrics() -> &'static GasPriceMetrics {
     GAS_PRICE_METRICS.get_or_init(GasPriceMetrics::default)
+}
+
+impl GasPriceMetrics {
+    pub fn set_fee_feed(&self, asset: String, age: Option<u64>, stale: bool) {
+        let labels = vec![("asset".to_owned(), asset)];
+        self.feed_age
+            .get_or_create(&labels)
+            .set(age.map_or(-1, |a| a.try_into().unwrap_or(i64::MAX)));
+        self.feed_stale.get_or_create(&labels).set(i64::from(stale));
+    }
 }

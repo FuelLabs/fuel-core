@@ -314,6 +314,14 @@ pub trait P2pPort: Send + Sync {
 
 /// Trait for defining how to estimate gas price for future blocks
 pub trait GasPriceEstimate: Send + Sync {
+    /// Snapshot of prices for the requested base gas price.
+    fn fee_asset_prices(
+        &self,
+        _base: u64,
+    ) -> fuel_core_types::services::txpool::FeeAssetPrices {
+        Default::default()
+    }
+
     /// The worst case scenario for gas price at a given horizon
     fn worst_case_gas_price(&self, height: BlockHeight) -> Option<u64>;
 }
@@ -423,7 +431,10 @@ pub mod worker {
         + StorageMutate<CoinBalances, Error = StorageError>
         + StorageMutate<MessageBalances, Error = StorageError>
         + StorageMutate<CoinsToSpendIndex, Error = StorageError>
-        + StorageMutate<AssetsInfo, Error = StorageError>
+        + StorageMutate<
+            super::super::storage::assets::FeeAssetObservations,
+            Error = StorageError,
+        > + StorageMutate<AssetsInfo, Error = StorageError>
     {
         fn record_tx_id_owner(
             &mut self,
@@ -488,6 +499,11 @@ pub trait ChainStateProvider: Send + Sync {
 
     /// Returns the current state transition bytecode version.
     fn current_stf_version(&self) -> StateTransitionBytecodeVersion;
+
+    /// Whether this node accepts fee-asset transactions under the active STF.
+    fn fee_assets_enabled(&self) -> bool {
+        false
+    }
 }
 
 pub trait OnChainDatabaseAt: Send + Sync {

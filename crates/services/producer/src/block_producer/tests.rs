@@ -842,7 +842,10 @@ mod dry_run {
     }
 }
 
-use fuel_core_types::fuel_tx::field::MintGasPrice;
+use fuel_core_types::fuel_tx::field::{
+    MintAssetId,
+    MintGasPrice,
+};
 use proptest::{
     prop_compose,
     proptest,
@@ -858,8 +861,13 @@ prop_compose! {
             ..Default::default()
         };
 
-        let mint = Transaction::Mint(inner_mint);
-        txs.push(mint);
+        if height % 2 == 0 {
+            let mut announcement = inner_mint.clone();
+            *announcement.mint_asset_id_mut() = [1; 32].into();
+            *announcement.gas_price_mut() = 5;
+            txs.push(Transaction::Mint(announcement));
+        }
+        txs.push(Transaction::Mint(inner_mint));
         let header = PartialBlockHeader {
             consensus: ConsensusHeader {
                 height: (height as u32).into(),
@@ -889,10 +897,14 @@ fn ctx_for_block(
 ) -> TestContext<MockExecutorWithCapture> {
     let prev_height = block.header().height().pred().unwrap();
     let prev_da_height = block.header().da_height().as_u64() - 1;
-    TestContextBuilder::new()
+    let mut ctx = TestContextBuilder::new()
         .with_prev_height(prev_height)
         .with_prev_da_height(prev_da_height.into())
-        .build_with_executor(executor)
+        .build_with_executor(executor);
+    ctx.config.enable_fee_assets = true;
+    ctx.db.state_transition_bytecode_version =
+        fuel_core_types::blockchain::header::FEE_ASSET_STATE_TRANSITION_VERSION;
+    ctx
 }
 
 // gas_price
@@ -986,7 +998,13 @@ proptest! {
 
         // then
         let captured = executor.captured.lock().unwrap();
-        let txs_source = &captured.as_ref().unwrap().transactions_source;
+        let component = captured.as_ref().unwrap();
+        for mint in block.transactions().iter().rev().skip(1).map_while(Transaction::as_mint) {
+            let price = &component.fee_asset_gas_prices[mint.mint_asset_id()];
+            assert!(price.announce);
+            assert_eq!(price.gas_price, *mint.gas_price());
+        }
+        let txs_source = &component.transactions_source;
         let has_a_mint = txs_source.iter().any(|tx| matches!(tx, Transaction::Mint(_)));
         assert!(!has_a_mint);
     }
@@ -997,6 +1015,53 @@ fn multithreaded_runtime() -> tokio::runtime::Runtime {
         .enable_all()
         .build()
         .unwrap()
+}
+
+#[tokio::test]
+async fn supplied_transactions_require_opt_in_for_fee_policies_and_extra_mints() {
+    use fuel_tx::{
+        field::Policies,
+        policies::PolicyType,
+    };
+    let mut producer = TestContext::default().producer();
+    producer.view_provider.state_transition_bytecode_version =
+        fuel_core_types::blockchain::header::FEE_ASSET_STATE_TRANSITION_VERSION;
+    let height = 1u32.into();
+    let header = PartialBlockHeader {
+        consensus: ConsensusHeader {
+            height,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut explicit = Script::default();
+    explicit.policies_mut().set(PolicyType::FeeAsset, Some(0));
+    let mut extra = Mint::default();
+    *extra.mint_asset_id_mut() = [1; 32].into();
+    for tx in [Transaction::Script(explicit), Transaction::Mint(extra)] {
+        let direct = producer
+            .produce_and_execute_block_transactions(
+                height,
+                Tai64::now(),
+                vec![tx.clone()],
+            )
+            .await;
+        let predefined = Block::new(
+            header,
+            vec![tx, Transaction::Mint(Mint::default())],
+            &[],
+            Default::default(),
+            #[cfg(feature = "fault-proving")]
+            &Default::default(),
+        )
+        .unwrap();
+        let from_file = producer
+            .produce_and_execute_predefined(&predefined, ())
+            .await;
+        for err in [direct.unwrap_err(), from_file.unwrap_err()] {
+            assert!(err.to_string().contains("not enabled"), "{err}");
+        }
+    }
 }
 
 struct TestContext<Executor> {

@@ -34,6 +34,7 @@ use fuel_core_types::{
         },
     },
     fuel_tx::{
+        AssetId,
         Bytes32,
         Transaction,
     },
@@ -99,11 +100,21 @@ pub mod txpool;
 #[derive(Debug, Clone)]
 pub struct ChainStateInfoProvider {
     shared_state: chain_state_info_provider::SharedState,
+    pub(super) enable_fee_assets: bool,
 }
 
 impl ChainStateInfoProvider {
     pub fn new(shared_state: chain_state_info_provider::SharedState) -> Self {
-        Self { shared_state }
+        Self {
+            shared_state,
+            enable_fee_assets: false,
+        }
+    }
+
+    fn fee_assets_enabled(&self) -> bool {
+        self.enable_fee_assets
+            && self.shared_state.latest_stf_version()
+                >= fuel_core_types::blockchain::header::FEE_ASSET_STATE_TRANSITION_VERSION
     }
 }
 
@@ -243,6 +254,7 @@ mod universal_gas_price_provider_tests {
 /// `GasPrice` refers to the gas price at the last updated block
 #[derive(Debug)]
 pub struct UniversalGasPriceProvider<Height, GasPrice> {
+    pub(crate) fee_asset_rates: super::fee_assets::FeeAssetRates,
     /// Shared state of latest gas price data
     latest_gas_price: LatestGasPrice<Height, GasPrice>,
     /// The max percentage the gas price can increase per block
@@ -253,6 +265,7 @@ impl<Height, GasPrice> Clone for UniversalGasPriceProvider<Height, GasPrice> {
     fn clone(&self) -> Self {
         Self {
             latest_gas_price: self.latest_gas_price.clone(),
+            fee_asset_rates: self.fee_asset_rates.clone(),
             percentage: self.percentage,
         }
     }
@@ -263,6 +276,7 @@ impl<Height, GasPrice> UniversalGasPriceProvider<Height, GasPrice> {
     pub fn new(height: Height, price: GasPrice, percentage: u16) -> Self {
         let latest_gas_price = LatestGasPrice::new(height, price);
         Self {
+            fee_asset_rates: Default::default(),
             latest_gas_price,
             percentage,
         }
@@ -273,6 +287,7 @@ impl<Height, GasPrice> UniversalGasPriceProvider<Height, GasPrice> {
         percentage: u16,
     ) -> Self {
         Self {
+            fee_asset_rates: Default::default(),
             latest_gas_price: inner,
             percentage,
         }
@@ -299,12 +314,32 @@ impl UniversalGasPriceProvider<u32, u64> {
 }
 
 impl TxPoolGasPriceProvider for UniversalGasPriceProvider<u32, u64> {
+    fn fee_asset_rate(
+        &self,
+        asset_id: &AssetId,
+        base: u64,
+    ) -> Option<fuel_core_types::services::txpool::FeeRate> {
+        let price = *self
+            .fee_asset_rates
+            .snapshot(base, fuel_core_types::tai64::Tai64::now())
+            .get(asset_id)?;
+        price.observed.map(|_| price.rate)
+    }
+
     fn next_gas_price(&self) -> fuel_core_txpool::GasPrice {
         self.inner_next_gas_price()
     }
 }
 
 impl GasPriceEstimate for UniversalGasPriceProvider<u32, u64> {
+    fn fee_asset_prices(
+        &self,
+        base: u64,
+    ) -> fuel_core_types::services::txpool::FeeAssetPrices {
+        self.fee_asset_rates
+            .snapshot(base, fuel_core_types::tai64::Tai64::now())
+    }
+
     fn worst_case_gas_price(&self, height: BlockHeight) -> Option<u64> {
         let (best_height, best_gas_price) = self.get_height_and_gas_price();
         let percentage = self.percentage;
@@ -336,14 +371,20 @@ impl TxPoolAdapter {
 }
 
 pub struct TransactionsSource {
+    prices: Arc<fuel_core_types::services::txpool::FeeAssetPrices>,
     tx_pool: TxPoolSharedState,
     minimum_gas_price: u64,
 }
 
 impl TransactionsSource {
-    pub fn new(minimum_gas_price: u64, tx_pool: TxPoolSharedState) -> Self {
+    pub fn new(
+        minimum_gas_price: u64,
+        prices: Arc<fuel_core_types::services::txpool::FeeAssetPrices>,
+        tx_pool: TxPoolSharedState,
+    ) -> Self {
         Self {
             tx_pool,
+            prices,
             minimum_gas_price,
         }
     }
@@ -411,6 +452,7 @@ impl ExecutorAdapter {
                 component.transactions_source,
             ),
             gas_price: component.gas_price,
+            fee_asset_gas_prices: component.fee_asset_gas_prices,
             coinbase_recipient: component.coinbase_recipient,
         };
 

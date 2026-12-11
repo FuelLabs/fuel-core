@@ -38,6 +38,7 @@ impl fuel_core_executor::ports::TransactionsSource for TransactionsSource {
     ) -> Vec<MaybeCheckedTransaction> {
         self.tx_pool
             .extract_transactions_for_block(Constraints {
+                fee_asset_prices: self.prices.clone(),
                 minimal_gas_price: self.minimum_gas_price,
                 max_gas: gas_limit,
                 maximum_txs: transactions_limit,

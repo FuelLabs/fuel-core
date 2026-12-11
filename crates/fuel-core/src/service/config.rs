@@ -100,6 +100,7 @@ pub struct Config {
     pub predefined_blocks_path: Option<PathBuf>,
     pub txpool: TxPoolConfig,
     pub tx_status_manager: TxStatusManagerConfig,
+    pub fee_asset_feed: Option<super::fee_assets::feed::Config>,
     pub block_producer: fuel_core_producer::Config,
     pub gas_price_config: GasPriceConfig,
     #[cfg(feature = "rpc")]
@@ -271,6 +272,7 @@ impl Config {
                 subscription_ttl: MAX_TXS_TTL,
                 ..Default::default()
             },
+            fee_asset_feed: None,
             block_producer: fuel_core_producer::Config {
                 ..Default::default()
             },

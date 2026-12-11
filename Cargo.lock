@@ -4074,8 +4074,7 @@ dependencies = [
 [[package]]
 name = "fuel-asm"
 version = "0.66.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df0385f784a0aeb5e38cdd6e0282d54e060480f95c97fac969bb2bfbb0bc7056"
+source = "git+https://github.com/FuelLabs/fuel-vm?rev=7753f0ae070249f4b5f97c9098f0e425301bf246#7753f0ae070249f4b5f97c9098f0e425301bf246"
 dependencies = [
  "bitflags 2.11.0",
  "fuel-types 0.66.5",
@@ -4086,8 +4085,7 @@ dependencies = [
 [[package]]
 name = "fuel-compression"
 version = "0.66.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a21e57dd56f4d5d75b4c72868f44c96e3f15442ca598ff89a93e814d0e05229"
+source = "git+https://github.com/FuelLabs/fuel-vm?rev=7753f0ae070249f4b5f97c9098f0e425301bf246#7753f0ae070249f4b5f97c9098f0e425301bf246"
 dependencies = [
  "fuel-derive 0.66.5",
  "fuel-types 0.66.5",
@@ -4141,9 +4139,12 @@ dependencies = [
  "itertools 0.14.0",
  "libc",
  "mockall",
+ "num-rational",
+ "num-traits",
  "num_cpus",
  "parking_lot",
  "postcard",
+ "primitive-types",
  "proptest",
  "rand 0.8.6",
  "redis 1.2.0",
@@ -4977,7 +4978,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-upgradable-executor"
-version = "0.48.5"
+version = "0.48.5+feeassets"
 dependencies = [
  "anyhow",
  "derive_more 2.1.1",
@@ -5027,8 +5028,7 @@ dependencies = [
 [[package]]
 name = "fuel-crypto"
 version = "0.66.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5f3df29a52df3c7f0bbd3b0d1592ea83e4e0673219a5488d9a433c309564786"
+source = "git+https://github.com/FuelLabs/fuel-vm?rev=7753f0ae070249f4b5f97c9098f0e425301bf246#7753f0ae070249f4b5f97c9098f0e425301bf246"
 dependencies = [
  "base64ct",
  "coins-bip32",
@@ -5060,8 +5060,7 @@ dependencies = [
 [[package]]
 name = "fuel-derive"
 version = "0.66.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93b87370bd67ec7f0e35706167f566d56d5198e9f179cf1cdf611fdaa7c06851"
+source = "git+https://github.com/FuelLabs/fuel-vm?rev=7753f0ae070249f4b5f97c9098f0e425301bf246#7753f0ae070249f4b5f97c9098f0e425301bf246"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -5098,8 +5097,7 @@ dependencies = [
 [[package]]
 name = "fuel-merkle"
 version = "0.66.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ca070de828e894dba10efca552e5554689f2987ba577ec4265a8f190216cce0"
+source = "git+https://github.com/FuelLabs/fuel-vm?rev=7753f0ae070249f4b5f97c9098f0e425301bf246#7753f0ae070249f4b5f97c9098f0e425301bf246"
 dependencies = [
  "derive_more 0.99.20",
  "digest 0.10.7",
@@ -5119,8 +5117,7 @@ checksum = "4c1b711f28553ddc5f3546711bd220e144ce4c1af7d9e9a1f70b2f20d9f5b791"
 [[package]]
 name = "fuel-storage"
 version = "0.66.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8547102f957295c94b5f32d14548ae8f3fa97ddef8ad223650f399a2376a8d26"
+source = "git+https://github.com/FuelLabs/fuel-vm?rev=7753f0ae070249f4b5f97c9098f0e425301bf246#7753f0ae070249f4b5f97c9098f0e425301bf246"
 
 [[package]]
 name = "fuel-tx"
@@ -5147,8 +5144,7 @@ dependencies = [
 [[package]]
 name = "fuel-tx"
 version = "0.66.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fa69291351be97ad54a8ad17a9965df21b0eb7380f858ae0d07a609762468edd"
+source = "git+https://github.com/FuelLabs/fuel-vm?rev=7753f0ae070249f4b5f97c9098f0e425301bf246#7753f0ae070249f4b5f97c9098f0e425301bf246"
 dependencies = [
  "bitflags 2.11.0",
  "derive_more 1.0.0",
@@ -5181,8 +5177,7 @@ dependencies = [
 [[package]]
 name = "fuel-types"
 version = "0.66.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27c8bee8c873db301e7d397004f5366e2d960dbecc0bd67c1b998fbb1a30ed32"
+source = "git+https://github.com/FuelLabs/fuel-vm?rev=7753f0ae070249f4b5f97c9098f0e425301bf246#7753f0ae070249f4b5f97c9098f0e425301bf246"
 dependencies = [
  "educe",
  "fuel-derive 0.66.5",
@@ -5225,8 +5220,7 @@ dependencies = [
 [[package]]
 name = "fuel-vm"
 version = "0.66.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e974a9782cc577de5ea13392fa23e546dc63251e9b989cde72cf8fe42d62bab"
+source = "git+https://github.com/FuelLabs/fuel-vm?rev=7753f0ae070249f4b5f97c9098f0e425301bf246#7753f0ae070249f4b5f97c9098f0e425301bf246"
 dependencies = [
  "anyhow",
  "async-trait",
