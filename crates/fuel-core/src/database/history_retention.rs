@@ -707,6 +707,8 @@ fn prune_height_batch(
 
         for (height, block) in &block_snapshots {
             let is_genesis = genesis.is_some_and(|g| *height == g);
+            let preserve_block_for_boot = genesis
+                .is_some_and(|g| preserves_onchain_block_for_boot(*height, g, prune_before));
             let block_id = block.id();
 
             if !is_genesis {
@@ -723,14 +725,16 @@ fn prune_height_batch(
                         report.deleted_old_transactions.saturating_add(1);
                 }
 
-                transaction
-                    .storage_as_mut::<FuelBlockIdsToHeights>()
-                    .remove(&block_id)?;
-                report.deleted_block_id_index =
-                    report.deleted_block_id_index.saturating_add(1);
+                if !preserve_block_for_boot {
+                    transaction
+                        .storage_as_mut::<FuelBlockIdsToHeights>()
+                        .remove(&block_id)?;
+                    report.deleted_block_id_index =
+                        report.deleted_block_id_index.saturating_add(1);
+                }
             }
 
-            if !is_genesis {
+            if !is_genesis && !preserve_block_for_boot {
                 transaction
                     .storage_as_mut::<OldFuelBlocks>()
                     .remove(height)?;
