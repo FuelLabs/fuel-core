@@ -1126,7 +1126,8 @@ mod tests {
             off_chain
                 .storage::<FuelBlockIdsToHeights>()
                 .get(&pruned_id)
-                .unwrap(),
+                .unwrap()
+                .as_deref(),
             Some(&1u32.into()),
             "boot-preserved header must keep id index after Old* sweep"
         );
@@ -1201,9 +1202,22 @@ mod tests {
 
         prune_history(&mut on_chain, &mut off_chain, prune_before, cutoff).unwrap();
 
-        let view = on_chain.latest_view().unwrap();
-        assert_eq!(view.genesis_height().unwrap(), Some(0u32.into()));
-        assert!(view.genesis_block().unwrap().is_some());
+        assert!(
+            on_chain
+                .storage::<FuelBlocks>()
+                .get(&0u32.into())
+                .unwrap()
+                .is_some(),
+            "genesis FuelBlocks must survive aggressive retention prune"
+        );
+        assert!(
+            on_chain
+                .storage::<Transactions>()
+                .get(&tx_genesis)
+                .unwrap()
+                .is_some(),
+            "genesis txs must survive aggressive retention prune"
+        );
     }
 
     #[test]
