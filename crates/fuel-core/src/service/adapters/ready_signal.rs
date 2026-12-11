@@ -51,19 +51,29 @@ impl Default for ReadySignal {
 #[derive(Clone)]
 pub struct Readiness {
     services_started: ReadySignal,
+    off_chain_indexer_ready: ReadySignal,
     poa: Option<PoASharedState>,
 }
 
 impl Readiness {
-    pub fn new(services_started: ReadySignal, poa: Option<PoASharedState>) -> Self {
+    pub fn new(
+        services_started: ReadySignal,
+        off_chain_indexer_ready: ReadySignal,
+        poa: Option<PoASharedState>,
+    ) -> Self {
         Self {
             services_started,
+            off_chain_indexer_ready,
             poa,
         }
     }
 
     pub fn services_started(&self) -> bool {
         self.services_started.is_ready()
+    }
+
+    pub fn off_chain_indexer_ready(&self) -> bool {
+        self.off_chain_indexer_ready.is_ready()
     }
 
     pub fn poa_enabled(&self) -> bool {
@@ -79,7 +89,9 @@ impl Readiness {
     }
 
     pub async fn is_ready(&self) -> bool {
-        self.services_started() && self.poa_ready().await
+        self.services_started()
+            && self.off_chain_indexer_ready()
+            && self.poa_ready().await
     }
 }
 
@@ -101,7 +113,9 @@ mod tests {
     #[tokio::test]
     async fn readiness_poa_disabled_is_ready_once_services_started() {
         let signal = ReadySignal::new();
-        let readiness = Readiness::new(signal.clone(), None);
+        let off_chain = ReadySignal::new();
+        off_chain.send_ready_signal();
+        let readiness = Readiness::new(signal.clone(), off_chain, None);
 
         assert!(!readiness.is_ready().await);
         signal.send_ready_signal();
