@@ -225,7 +225,9 @@ fn cap_prune_before_respecting_tip(
 }
 
 /// First onchain block height (genesis), if the chain is non-empty.
-pub fn chain_genesis_height(on_chain: &Database<OnChain>) -> StorageResult<Option<BlockHeight>> {
+pub fn chain_genesis_height(
+    on_chain: &Database<OnChain>,
+) -> StorageResult<Option<BlockHeight>> {
     on_chain
         .iter_all_keys::<FuelBlocks>(Some(IterDirection::Forward))
         .next()
@@ -401,10 +403,9 @@ pub fn resolve_prune_before(
             *before = cap_prune_before_respecting_tip(*before, tip);
         }
     }
-    if let (Some(ref mut before), Some(genesis)) = (
-        prune_before.as_mut(),
-        chain_genesis_height(on_chain)?,
-    ) {
+    if let (Some(ref mut before), Some(genesis)) =
+        (prune_before.as_mut(), chain_genesis_height(on_chain)?)
+    {
         *before = cap_prune_before_respecting_genesis(*before, genesis);
     }
     Ok(prune_before)
@@ -437,7 +438,14 @@ pub fn prune_history(
     let mut progress = PhaseProgress::start("delete_blocks", Some(count(heights.len())));
     for chunk in heights.chunks(DELETE_BATCH_HEIGHTS) {
         let before = report.deleted_onchain_blocks;
-        prune_height_batch(on_chain, off_chain, chunk, genesis, prune_before, &mut report)?;
+        prune_height_batch(
+            on_chain,
+            off_chain,
+            chunk,
+            genesis,
+            prune_before,
+            &mut report,
+        )?;
         progress.tick(
             count(chunk.len()),
             report.deleted_onchain_blocks.saturating_sub(before),
@@ -446,14 +454,24 @@ pub fn prune_history(
     }
     progress.finish();
 
-    prune_offchain_history_by_cutoff(off_chain, cutoff, prune_before, genesis, &mut report)?;
-    prune_stale_transaction_statuses(off_chain, cutoff, prune_before, genesis, &mut report)?;
+    prune_offchain_history_by_cutoff(
+        off_chain,
+        cutoff,
+        prune_before,
+        genesis,
+        &mut report,
+    )?;
+    prune_stale_transaction_statuses(
+        off_chain,
+        cutoff,
+        prune_before,
+        genesis,
+        &mut report,
+    )?;
 
-    report.deleted_owned_transactions = report
-        .deleted_owned_transactions
-        .saturating_add(prune_owned_transactions_before(
-            off_chain, prune_before, genesis,
-        )?);
+    report.deleted_owned_transactions = report.deleted_owned_transactions.saturating_add(
+        prune_owned_transactions_before(off_chain, prune_before, genesis)?,
+    );
 
     Ok(report)
 }
@@ -707,8 +725,9 @@ fn prune_height_batch(
 
         for (height, block) in &block_snapshots {
             let is_genesis = genesis.is_some_and(|g| *height == g);
-            let preserve_block_for_boot = genesis
-                .is_some_and(|g| preserves_onchain_block_for_boot(*height, g, prune_before));
+            let preserve_block_for_boot = genesis.is_some_and(|g| {
+                preserves_onchain_block_for_boot(*height, g, prune_before)
+            });
             let block_id = block.id();
 
             if !is_genesis {
@@ -743,7 +762,8 @@ fn prune_height_batch(
                 transaction
                     .storage_as_mut::<OldFuelBlockConsensus>()
                     .remove(height)?;
-                report.deleted_old_consensus = report.deleted_old_consensus.saturating_add(1);
+                report.deleted_old_consensus =
+                    report.deleted_old_consensus.saturating_add(1);
             }
         }
 
@@ -765,8 +785,9 @@ fn prune_height_batch(
 
         for (height, block) in &block_snapshots {
             let is_genesis = genesis.is_some_and(|g| *height == g);
-            let preserve_block_for_boot = genesis
-                .is_some_and(|g| preserves_onchain_block_for_boot(*height, g, prune_before));
+            let preserve_block_for_boot = genesis.is_some_and(|g| {
+                preserves_onchain_block_for_boot(*height, g, prune_before)
+            });
 
             if !is_genesis {
                 for tx_id in block.transactions() {
@@ -828,7 +849,9 @@ fn prune_owned_transactions_before(
     {
         let key = result?;
         progress.tick(1, 0, Some(key.block_height));
-        if key.block_height < prune_before && genesis.is_none_or(|g| key.block_height != g) {
+        if key.block_height < prune_before
+            && genesis.is_none_or(|g| key.block_height != g)
+        {
             batch.push(key);
         }
         if batch.len() >= DELETE_BATCH_KEYS {
@@ -1083,6 +1106,13 @@ mod tests {
                 .get(&1u32.into())
                 .unwrap()
                 .is_some()
+        );
+        assert_eq!(
+            off_chain
+                .storage::<FuelBlockIdsToHeights>()
+                .get(&pruned_id)
+                .unwrap(),
+            Some(&1u32.into())
         );
         assert!(
             on_chain
