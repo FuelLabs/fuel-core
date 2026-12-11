@@ -512,7 +512,13 @@ fn prune_offchain_history_by_cutoff(
         }
         if batch.len() >= DELETE_BATCH_HEIGHTS {
             let before = report.deleted_old_blocks;
-            prune_offchain_height_batch(off_chain, &batch, report)?;
+            prune_offchain_height_batch(
+                off_chain,
+                &batch,
+                genesis,
+                prune_before,
+                report,
+            )?;
             progress.tick(
                 0,
                 report.deleted_old_blocks.saturating_sub(before),
@@ -523,7 +529,7 @@ fn prune_offchain_history_by_cutoff(
     }
     if !batch.is_empty() {
         let before = report.deleted_old_blocks;
-        prune_offchain_height_batch(off_chain, &batch, report)?;
+        prune_offchain_height_batch(off_chain, &batch, genesis, prune_before, report)?;
         progress.tick(0, report.deleted_old_blocks.saturating_sub(before), None);
     }
     progress.finish();
@@ -641,6 +647,8 @@ fn delete_transaction_statuses(
 fn prune_offchain_height_batch(
     off_chain: &Database<OffChain>,
     heights: &[BlockHeight],
+    genesis: Option<BlockHeight>,
+    prune_before: BlockHeight,
     report: &mut HistoryPruneReport,
 ) -> StorageResult<()> {
     let mut block_snapshots = Vec::with_capacity(heights.len());
@@ -661,6 +669,10 @@ fn prune_offchain_height_batch(
     // dominate wall time on network volumes. Counters count delete operations.
     for (height, block) in &block_snapshots {
         let block_id = block.id();
+        // GraphQL also writes OldFuelBlocks for live heights. Keep id→height for
+        // boot-preserved onchain headers so block(id:) still resolves.
+        let keep_block_id_index = genesis
+            .is_some_and(|g| preserves_onchain_block_for_boot(*height, g, prune_before));
 
         for tx_id in block.transactions() {
             transaction
@@ -675,10 +687,13 @@ fn prune_offchain_height_batch(
                 report.deleted_old_transactions.saturating_add(1);
         }
 
-        transaction
-            .storage_as_mut::<FuelBlockIdsToHeights>()
-            .remove(&block_id)?;
-        report.deleted_block_id_index = report.deleted_block_id_index.saturating_add(1);
+        if !keep_block_id_index {
+            transaction
+                .storage_as_mut::<FuelBlockIdsToHeights>()
+                .remove(&block_id)?;
+            report.deleted_block_id_index =
+                report.deleted_block_id_index.saturating_add(1);
+        }
 
         transaction
             .storage_as_mut::<OldFuelBlocks>()
@@ -1112,7 +1127,16 @@ mod tests {
                 .storage::<FuelBlockIdsToHeights>()
                 .get(&pruned_id)
                 .unwrap(),
-            Some(&1u32.into())
+            Some(&1u32.into()),
+            "boot-preserved header must keep id index after Old* sweep"
+        );
+        assert!(
+            off_chain
+                .storage::<OldFuelBlocks>()
+                .get(&1u32.into())
+                .unwrap()
+                .is_none(),
+            "OldFuelBlocks duplicate for boot-preserved height still pruned"
         );
         assert!(
             on_chain
