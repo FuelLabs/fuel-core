@@ -23,6 +23,8 @@ ignore = [
     "RUSTSEC-2026-0551",
     # libp2p-gossipsub 0.49.5; fix requires 0.50.1 (manifest still pins ^0.49.4).
     "RUSTSEC-2026-0534",
+    # curve25519-dalek 4.1.3 AVX-512 scalar bug; semver-compatible fix not on crates.io yet.
+    "RUSTSEC-2026-0620",
     # Thrift 0.17 is only used by parquet 58.1.0. Its file readers use the
     # compact protocol, not the affected TBinaryInputProtocol::read_bytes/read_string.
     # Reassess if another Thrift consumer or binary-protocol reader is introduced.

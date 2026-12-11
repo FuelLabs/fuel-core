@@ -403,8 +403,8 @@ pub fn resolve_prune_before(
             *before = cap_prune_before_respecting_tip(*before, tip);
         }
     }
-    if let (Some(ref mut before), Some(genesis)) =
-        (prune_before.as_mut(), chain_genesis_height(on_chain)?)
+    if let Some(genesis) = chain_genesis_height(on_chain)?
+        && let Some(ref mut before) = prune_before
     {
         *before = cap_prune_before_respecting_genesis(*before, genesis);
     }
