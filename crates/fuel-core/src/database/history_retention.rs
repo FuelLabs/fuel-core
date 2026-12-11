@@ -1193,8 +1193,10 @@ mod tests {
         }
 
         let retention = Duration::from_secs(30 * 86_400);
-        let now = Tai64(t0.0.saturating_add(retention.as_secs() + 1));
+        // cutoff == t_old would not age the only block (`time < cutoff`).
+        let now = Tai64(t0.0.saturating_add(retention.as_secs() + 2));
         let cutoff = cutoff_time(now, retention);
+        assert!(t_old < cutoff);
         let prune_before = resolve_prune_before(&on_chain, &off_chain, cutoff)
             .unwrap()
             .expect("genesis is older than 30d window");
