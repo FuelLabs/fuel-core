@@ -8,8 +8,13 @@ use fuel_core_types::{
     fuel_asm::*,
     fuel_tx::*,
 };
+use itertools::Itertools;
+use std::path::PathBuf;
 use tempfile::TempDir;
-use test_helpers::send_graph_ql_query;
+use test_helpers::{
+    fuel_core_driver::FuelCoreDriver,
+    send_graph_ql_query,
+};
 
 #[tokio::test]
 async fn test_metrics_endpoint() {
@@ -93,4 +98,68 @@ async fn metrics_include_real_query_name_instead_of_alias() {
         .await
         .unwrap();
     assert!(!resp.contains(ALIAS))
+}
+
+/// The metrics registry is global for the process, so the restarted node has to run in
+/// its own process. Otherwise, the registry also contains the metrics of the databases
+/// opened before the restart and by other tests.
+#[tokio::test(flavor = "multi_thread")]
+async fn metrics_are_exposed_once_after_restart() {
+    const TEST_NAME: &str = "metrics::metrics_are_exposed_once_after_restart";
+    const DB_PATH_ENV: &str = "FUEL_CORE_TEST_RESTARTED_NODE_DB_PATH";
+
+    if let Some(db_path) = std::env::var_os(DB_PATH_ENV) {
+        return assert_restarted_node_exposes_metrics_once(db_path.into()).await;
+    }
+
+    // Given
+    let driver = FuelCoreDriver::spawn(&["--debug", "--poa-instant", "true"])
+        .await
+        .unwrap();
+    driver.client.produce_blocks(1, None).await.unwrap();
+    let db_dir = driver.kill().await;
+
+    // When
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", TEST_NAME, "--nocapture"])
+        .env(DB_PATH_ENV, db_dir.path())
+        .output()
+        .unwrap();
+
+    // Then
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "stdout: {stdout}\nstderr: {stderr}"
+    );
+}
+
+async fn assert_restarted_node_exposes_metrics_once(db_path: PathBuf) {
+    let mut config = Config::local_node();
+    config.combined_db_config.database_path = db_path;
+    config.combined_db_config.database_type = DbType::RocksDb;
+    let node = FuelService::new_node(config).await.unwrap();
+
+    let metrics = reqwest::get(format!("http://{}/v1/metrics", node.bound_address))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    node.send_stop_signal_and_await_shutdown().await.unwrap();
+
+    let series = metrics
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.rsplit_once(' ').map(|(series, _value)| series))
+        .collect_vec();
+    let duplicates = series.iter().duplicates().collect_vec();
+
+    assert!(series.contains(&"on_chain_Database_Reads_total"));
+    assert!(
+        duplicates.is_empty(),
+        "{} series are exposed more than once: {duplicates:?}",
+        duplicates.len()
+    );
 }
