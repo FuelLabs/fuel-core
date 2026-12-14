@@ -657,6 +657,99 @@ async fn commit_result_already_committed_height_releases_guard() {
 }
 
 #[tokio::test]
+async fn commit_result__when_stop_is_requested_then_pending_wait_returns_error() {
+    // Given: the only permit is held, as by a subscriber that still has the
+    // previous block.
+    let db = underlying_db(ok(Some(112)), 0)();
+    let importer = Importer::default_config(db, executor(ex_result), verifier(ok(())));
+    let _held = importer
+        .active_import_results
+        .clone()
+        .try_acquire_owned()
+        .expect("the default config has one permit");
+    let uncommitted_result = UncommittedResult::new(
+        ImportResult::new_from_local(poa_block(113), vec![], vec![]),
+        Default::default(),
+    );
+    let commit = importer.commit_result(uncommitted_result);
+    tokio::pin!(commit);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut commit)
+            .await
+            .is_err(),
+        "commit_result must wait for the permit"
+    );
+
+    // When
+    importer.stop_pending_commits();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), commit)
+        .await
+        .expect("the stop request must end the wait");
+
+    // Then: no block was committed (`commit_changes` expects 0 calls).
+    assert_eq!(result, Err(Error::PreviousBlockProcessingNotFinished));
+    assert!(
+        importer.lock().is_ok(),
+        "importer guard still held after the stopped commit_result"
+    );
+}
+
+#[tokio::test]
+async fn execute_and_commit__when_stop_is_requested_then_pending_wait_returns_error() {
+    // Given
+    let mut db = underlying_db(ok(Some(112)), 0)();
+    db.expect_storage_transaction()
+        .returning(|_| db_transaction(ok(Some(112)), ok(true))());
+    let importer = Importer::default_config(db, executor(ex_result), verifier(ok(())));
+    let _held = importer
+        .active_import_results
+        .clone()
+        .try_acquire_owned()
+        .expect("the default config has one permit");
+    let commit = importer.execute_and_commit(poa_block(113));
+    tokio::pin!(commit);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut commit)
+            .await
+            .is_err(),
+        "execute_and_commit must wait for the permit"
+    );
+
+    // When
+    importer.stop_pending_commits();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), commit)
+        .await
+        .expect("the stop request must end the wait");
+
+    // Then
+    assert_eq!(result, Err(Error::PreviousBlockProcessingNotFinished));
+    assert!(
+        importer.lock().is_ok(),
+        "importer guard still held after the stopped execute_and_commit"
+    );
+}
+
+#[tokio::test]
+async fn commit_result__when_stop_is_requested_and_permit_is_free_then_commits() {
+    // Given
+    let mut db = underlying_db(ok(Some(112)), 1)();
+    db.expect_storage_transaction()
+        .returning(|_| db_transaction(ok(Some(112)), ok(true))());
+    let importer = Importer::default_config(db, executor(ex_result), verifier(ok(())));
+    let uncommitted_result = UncommittedResult::new(
+        ImportResult::new_from_local(poa_block(113), vec![], vec![]),
+        Default::default(),
+    );
+
+    // When
+    importer.stop_pending_commits();
+    let result = importer.commit_result(uncommitted_result).await;
+
+    // Then
+    assert_eq!(result, Ok(()));
+}
+
+#[tokio::test]
 async fn verify_and_execute_allowed_when_locked() {
     let importer = Importer::default_config(
         MockDatabase::default(),
