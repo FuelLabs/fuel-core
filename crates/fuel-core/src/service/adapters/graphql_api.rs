@@ -224,6 +224,10 @@ impl GasPriceEstimate for StaticGasPrice {
 }
 
 impl ChainStateProvider for ChainStateInfoProvider {
+    fn fee_assets_enabled(&self) -> bool {
+        self.fee_assets_enabled()
+    }
+
     fn current_consensus_params(&self) -> Arc<ConsensusParameters> {
         self.shared_state.latest_consensus_parameters()
     }

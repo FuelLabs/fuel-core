@@ -92,7 +92,12 @@ pub struct MockTxPool(pub Vec<Transaction>);
 impl TxPool for MockTxPool {
     type TxSource = Vec<Transaction>;
 
-    async fn get_source(&self, _: u64, _: BlockHeight) -> anyhow::Result<Self::TxSource> {
+    async fn get_source(
+        &self,
+        _: u64,
+        _: BlockHeight,
+        _: std::sync::Arc<fuel_core_types::services::txpool::FeeAssetPrices>,
+    ) -> anyhow::Result<Self::TxSource> {
         Ok(self.0.clone())
     }
 }

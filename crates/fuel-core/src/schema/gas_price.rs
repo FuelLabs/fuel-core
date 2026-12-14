@@ -1,10 +1,14 @@
 use super::scalars::{
+    AssetId,
     U32,
     U64,
 };
 use crate::{
     graphql_api::{
-        api_service::GasPriceProvider,
+        api_service::{
+            ChainInfoProvider,
+            GasPriceProvider,
+        },
         query_costs,
     },
     schema::ReadViewProvider,
@@ -12,6 +16,7 @@ use crate::{
 use async_graphql::{
     Context,
     Object,
+    SimpleObject,
 };
 use fuel_core_types::{
     blockchain::block::Block,
@@ -78,8 +83,48 @@ impl EstimateGasPrice {
 #[derive(Default)]
 pub struct EstimateGasPriceQuery {}
 
+#[derive(SimpleObject)]
+struct FeeAssetQuote {
+    asset_id: AssetId,
+    /// Published asset and base gas prices form the exact announced exchange rate.
+    rate_numerator: U64,
+    rate_denominator: U64,
+    announcement_height: U32,
+    gas_price: U64,
+}
+
 #[Object]
 impl EstimateGasPriceQuery {
+    /// Supplemental fee assets quoted by this node at the given block horizon.
+    #[graphql(complexity = "2 * query_costs().storage_read")]
+    async fn fee_asset_quotes(
+        &self,
+        ctx: &Context<'_>,
+        block_horizon: Option<U32>,
+    ) -> async_graphql::Result<Vec<FeeAssetQuote>> {
+        let chain = ctx.data_unchecked::<ChainInfoProvider>();
+        if !chain.fee_assets_enabled() {
+            return Ok(Vec::new());
+        }
+        let base_price =
+            ctx.estimate_gas_price(Some(block_horizon.unwrap_or(U32(1)).0))?;
+        Ok(ctx
+            .data_unchecked::<GasPriceProvider>()
+            .fee_asset_prices(base_price)
+            .iter()
+            .filter_map(|(asset, price)| {
+                let (rate, height) = price.observed?;
+                Some(FeeAssetQuote {
+                    asset_id: (*asset).into(),
+                    rate_numerator: rate.0.into(),
+                    rate_denominator: rate.1.get().into(),
+                    announcement_height: U32(height.into()),
+                    gas_price: price.gas_price.into(),
+                })
+            })
+            .collect())
+    }
+
     #[graphql(complexity = "2 * query_costs().storage_read")]
     async fn estimate_gas_price(
         &self,

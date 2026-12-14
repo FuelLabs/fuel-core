@@ -182,6 +182,7 @@ fn stability_test_with_seed(seed: u64, limits: Limits, config: Config) {
 
     loop {
         let result = txpool.write().extract_transactions_for_block(Constraints {
+            fee_asset_prices: Default::default(),
             max_gas: limits.max_block_gas,
             maximum_txs: u16::MAX,
             maximum_block_size: u32::MAX,

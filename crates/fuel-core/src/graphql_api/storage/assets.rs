@@ -42,6 +42,27 @@ impl TableWithBlueprint for AssetsInfo {
     }
 }
 
+/// Latest fee asset Mint with a positive base gas price, and the height that published it.
+pub struct FeeAssetObservations;
+
+impl Mappable for FeeAssetObservations {
+    type Key = AssetId;
+    type OwnedKey = AssetId;
+    type Value = (
+        fuel_core_types::services::txpool::FeeRate,
+        fuel_core_types::fuel_types::BlockHeight,
+    );
+    type OwnedValue = Self::Value;
+}
+
+impl TableWithBlueprint for FeeAssetObservations {
+    type Blueprint = Plain<Raw, Postcard>;
+    type Column = super::Column;
+    fn column() -> Self::Column {
+        Self::Column::FeeAssetObservations
+    }
+}
+
 #[cfg(test)]
 mod test {
     use super::*;

@@ -1,4 +1,5 @@
 #![allow(clippy::let_unit_value)]
+use fuel_core_storage::iter::IteratorOverTable;
 
 use super::{
     DbType,
@@ -142,6 +143,13 @@ pub fn init_sub_services(
     off_chain_indexer_ready: ReadySignal,
 ) -> anyhow::Result<(SubServices, SharedState)> {
     let chain_config = config.snapshot_reader.chain_config();
+    anyhow::ensure!(
+        !config
+            .block_producer
+            .fee_asset_rates
+            .contains_key(chain_config.consensus_parameters.base_asset_id()),
+        "The base asset already has its own gas price"
+    );
     let chain_id = chain_config.consensus_parameters.chain_id();
     let chain_name = chain_config.chain_name.clone();
     let on_chain_view = database.on_chain().latest_view()?;
@@ -257,7 +265,41 @@ pub fn init_sub_services(
         })
         .transpose()?;
 
+    let poa_config: fuel_core_poa::Config = config.into();
+    let mut production_enabled = !matches!(poa_config.trigger, Trigger::Never);
+
+    if !production_enabled
+        && config.debug
+        && !matches!(poa_config.signer, SignMode::Unavailable)
+    {
+        production_enabled = true;
+        tracing::info!("Enabled manual block production because of `debug` flag");
+    }
+
+    let base = *chain_config.consensus_parameters.base_asset_id();
+    if let Some(feed) = &config.fee_asset_feed {
+        feed.validate(&base)?;
+        anyhow::ensure!(
+            !feed
+                .assets
+                .keys()
+                .any(|asset| config.block_producer.fee_asset_rates.contains_key(asset)),
+            "Choose one rate source per fee asset"
+        );
+    }
+    let observed = database
+        .off_chain()
+        .latest_view()?
+        .iter_all::<crate::graphql_api::storage::assets::FeeAssetObservations>(None)
+        .collect::<fuel_core_storage::Result<_>>()?;
+    let fee_asset_rates = super::fee_assets::FeeAssetRates::new(
+        production_enabled,
+        &config.block_producer.fee_asset_rates,
+        config.fee_asset_feed.as_ref(),
+        observed,
+    );
     let importer_adapter = BlockImporterAdapter::new(
+        fee_asset_rates.clone(),
         chain_id,
         config.block_importer.clone(),
         database.on_chain().clone(),
@@ -269,8 +311,9 @@ pub fn init_sub_services(
         database.on_chain().clone(),
         &importer_adapter,
     );
-    let chain_state_info_provider =
+    let mut chain_state_info_provider =
         ChainStateInfoProvider::new(chain_state_info_provider_service.shared.clone());
+    chain_state_info_provider.enable_fee_assets = config.block_producer.enable_fee_assets;
 
     #[cfg(feature = "relayer")]
     let relayer_service = if let Some(config) = &config.relayer {
@@ -325,10 +368,12 @@ pub fn init_sub_services(
         .gas_price_config
         .exec_gas_price_change_percent
         .max(config.gas_price_config.max_da_gas_price_change_percent);
-    let universal_gas_price_provider = UniversalGasPriceProvider::new_from_inner(
+    let mut universal_gas_price_provider = UniversalGasPriceProvider::new_from_inner(
         latest_gas_price,
         gas_price_change_percent,
     );
+
+    universal_gas_price_provider.fee_asset_rates = fee_asset_rates.clone();
 
     let producer_gas_price_provider = FuelGasPriceProvider::new(
         gas_price_algo.clone(),
@@ -378,17 +423,6 @@ pub fn init_sub_services(
     };
     let producer_adapter = BlockProducerAdapter::new(block_producer);
 
-    let poa_config: fuel_core_poa::Config = config.into();
-    let mut production_enabled = !matches!(poa_config.trigger, Trigger::Never);
-
-    if !production_enabled
-        && config.debug
-        && !matches!(poa_config.signer, SignMode::Unavailable)
-    {
-        production_enabled = true;
-        tracing::info!("Enabled manual block production because of `debug` flag");
-    }
-
     let signer = FuelBlockSigner::new(config.consensus_signer.clone());
 
     #[cfg(feature = "shared-sequencer")]
@@ -428,6 +462,19 @@ pub fn init_sub_services(
         .transpose()?;
 
     let ready_signal_for_graphql = block_production_ready_signal.clone();
+    let feed_service = config
+        .fee_asset_feed
+        .clone()
+        .filter(|_| production_enabled && config.block_producer.enable_fee_assets)
+        .map(|feed| {
+            fuel_core_services::ServiceRunner::new(super::fee_assets::feed::Task::new(
+                feed,
+                base,
+                producer_adapter.clone(),
+                fee_asset_rates.clone(),
+                config.block_producer.metrics,
+            ))
+        });
     let poa = production_enabled
         .then(|| -> anyhow::Result<_> {
             let reconciliation_port = redis_reconciliation_adapter
@@ -502,6 +549,7 @@ pub fn init_sub_services(
     let graphql_block_importer =
         GraphQLBlockImporter::new(importer_adapter.clone(), import_result_provider);
     let graphql_worker_context = worker_service::Context {
+        fee_asset_rates: fee_asset_rates.clone(),
         tx_status_manager: tx_status_manager_adapter.clone(),
         block_importer: graphql_block_importer,
         on_chain_database: database.on_chain().clone(),
@@ -610,6 +658,9 @@ pub fn init_sub_services(
 
     services.push(Box::new(graph_ql));
     services.push(Box::new(graphql_worker));
+    if let Some(feed) = feed_service {
+        services.push(Box::new(feed));
+    }
     services.push(Box::new(tx_status_manager));
     #[cfg(feature = "rpc")]
     if let Some(block_aggregator_rpc) = block_aggregator_rpc {

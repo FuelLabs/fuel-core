@@ -1878,10 +1878,8 @@ impl BlockImporter for BlockImporterAdapter {
         &self,
         result: UncommittedImporterResult<Changes>,
     ) -> anyhow::Result<()> {
-        self.block_importer
-            .commit_result(result)
-            .await
-            .map_err(Into::into)
+        self.block_importer.commit_result(result).await?;
+        Ok(())
     }
 
     async fn execute_and_commit(&self, block: SealedBlock) -> anyhow::Result<()> {

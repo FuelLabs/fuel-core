@@ -59,6 +59,11 @@ pub trait BlockImporter {
 
 /// Trait for getting the latest chain state info.
 pub trait ChainStateInfoProvider: Send + Sync + 'static {
+    /// Whether this node accepts the FeeAsset policy under the active STF.
+    fn fee_assets_enabled(&self) -> bool {
+        false
+    }
+
     /// Get latest consensus parameters.
     fn latest_consensus_parameters(
         &self,
@@ -86,6 +91,15 @@ pub trait TxPoolPersistentStorage:
 
 /// Trait for getting gas price for the Tx Pool code to look up the gas price for a given block height
 pub trait GasPriceProvider: Send + Sync + 'static {
+    /// Effective rate for an alternate asset already announced on chain.
+    fn fee_asset_rate(
+        &self,
+        _asset_id: &fuel_core_types::fuel_types::AssetId,
+        _base_price: u64,
+    ) -> Option<fuel_core_types::services::txpool::FeeRate> {
+        None
+    }
+
     /// Calculate gas price for the next block.
     fn next_gas_price(&self) -> GasPrice;
 }

@@ -684,6 +684,17 @@ impl FuelClient {
         self.query(query).await.map(|r| r.latest_gas_price.into())
     }
 
+    /// Supplemental fee gas prices and the most recent rate published by the producer.
+    pub async fn fee_asset_quotes(
+        &self,
+        block_horizon: u32,
+    ) -> io::Result<Vec<schema::gas_price::FeeAssetQuote>> {
+        let query = schema::gas_price::QueryFeeAssetQuotes::build(
+            BlockHorizonArgs::from(block_horizon),
+        );
+        self.query(query).await.map(|r| r.fee_asset_quotes)
+    }
+
     pub async fn estimate_gas_price(
         &self,
         block_horizon: u32,
