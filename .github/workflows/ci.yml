@@ -95,7 +95,7 @@ jobs:
       - prevent-openssl
       - rustfmt
       - check-changelog
-    runs-on: warp-ubuntu-2404-x64-4x
+    runs-on: ubuntu-24.04
     env:
       RUSTFLAGS: -D warnings
     strategy:
@@ -198,7 +198,7 @@ jobs:
         run: ${{ matrix.env }} cargo +${{ env.RUST_VERSION }} ${{ matrix.command }} ${{ matrix.args }}
 
   publish-crates-check:
-    runs-on: warp-ubuntu-2404-x64-4x
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -218,7 +218,7 @@ jobs:
     needs:
       - rustfmt
       - check-changelog
-    runs-on: warp-ubuntu-2404-x64-4x
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
       localstack:
@@ -252,7 +252,7 @@ jobs:
       - prevent-openssl
       - rustfmt
       - check-changelog
-    runs-on: warp-ubuntu-2404-x64-4x
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
       localstack:
@@ -304,7 +304,7 @@ jobs:
       - prevent-openssl
       - rustfmt
       - check-changelog
-    runs-on: warp-ubuntu-2404-x64-4x
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       RUSTFLAGS: -D warnings
@@ -389,7 +389,7 @@ jobs:
       - verify-tag-version
       - verifications-complete
     if: github.event_name == 'release' && github.event.action == 'published'
-    runs-on: warp-ubuntu-2404-x64-4x
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
@@ -420,11 +420,11 @@ jobs:
       fail-fast: false
       matrix:
         job:
-          - os: warp-ubuntu-2404-x64-4x
+          - os: ubuntu-24.04
             platform: linux
             target: x86_64-unknown-linux-gnu
             cross_image: x86_64-linux-gnu
-          - os: warp-ubuntu-2404-x64-4x
+          - os: ubuntu-24.04
             platform: linux-arm
             target: aarch64-unknown-linux-gnu
             cross_image: aarch64-linux-gnu
