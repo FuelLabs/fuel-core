@@ -182,7 +182,10 @@ pub async fn recover_missing_tables_from_genesis_state_config(
     };
 
     let genesis_db = CombinedGenesisDatabase {
-        on_chain: Database::default(),
+        // Only the off-chain tables are repopulated, so the on-chain database is unused.
+        // `Database::default()` would open a temporary RocksDB and register its metrics
+        // next to the metrics of the real on-chain database.
+        on_chain: Database::in_memory(),
         off_chain,
     };
     let genesis_block = db
