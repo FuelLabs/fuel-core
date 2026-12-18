@@ -32,13 +32,25 @@ async fn ready_endpoint_reports_ready_once_started_and_synced() {
         .await
         .unwrap();
 
+    let client = reqwest::Client::new();
     let url = format!("http://{}/v1/ready", srv.bound_address);
-    let response = reqwest::Client::new().get(url).send().await.unwrap();
+    let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(30);
+    let body: serde_json::Value = loop {
+        let response = client.get(&url).send().await.unwrap();
+        let body: serde_json::Value = response.json().await.unwrap();
+        if body["ready"] == true {
+            break body;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for /v1/ready; last body: {body}"
+        );
+        tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+    };
 
-    assert_eq!(response.status(), 200);
-    let body: serde_json::Value = response.json().await.unwrap();
     assert_eq!(body["ready"], true);
     assert_eq!(body["services_started"], true);
+    assert_eq!(body["off_chain_indexer_ready"], true);
     assert_eq!(body["poa_enabled"], true);
     assert_eq!(body["synced"], true);
 }

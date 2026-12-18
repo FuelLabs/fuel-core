@@ -566,15 +566,16 @@ async fn health() -> Json<serde_json::Value> {
 }
 
 /// `/v1/ready` — distinct from `/v1/health` (liveness, always dumb-up).
-/// `ready = services_started && (poa disabled || poa.is_ready())`.
+/// `ready = services_started && off_chain_indexer_ready && (poa disabled || poa.is_ready())`.
 /// Leader-lock status is deliberately excluded: readiness is not leadership.
 async fn ready(
     Extension(r): Extension<crate::service::adapters::ready_signal::Readiness>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     let services_started = r.services_started();
+    let off_chain_indexer_ready = r.off_chain_indexer_ready();
     let poa_enabled = r.poa_enabled();
     let synced = r.poa_ready().await;
-    let ready = services_started && synced;
+    let ready = services_started && off_chain_indexer_ready && synced;
     let code = if ready {
         StatusCode::OK
     } else {
@@ -585,6 +586,7 @@ async fn ready(
         Json(json!({
             "ready": ready,
             "services_started": services_started,
+            "off_chain_indexer_ready": off_chain_indexer_ready,
             "poa_enabled": poa_enabled,
             "synced": synced,
         })),

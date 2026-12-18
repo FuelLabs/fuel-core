@@ -163,11 +163,13 @@ impl FuelService {
         database.sync_aux_db_heights(shutdown_listener)?;
 
         let block_production_ready_signal = ReadySignal::new();
+        let off_chain_indexer_ready = ReadySignal::new();
 
         let (services, shared) = sub_services::init_sub_services(
             &config,
             database.clone(),
             block_production_ready_signal.clone(),
+            off_chain_indexer_ready.clone(),
         )?;
 
         let sub_services = Arc::new(services);
@@ -542,6 +544,12 @@ impl RunnableTask for Task {
             .leader_lock
             .is_some()
             .then_some(LEADER_SHUTDOWN_GOSSIP_FLUSH);
+        // A commit that waits for a subscriber must not go through once the
+        // subscribers start to stop.
+        self.shared
+            .block_importer
+            .block_importer
+            .stop_pending_commits();
         shutdown_sub_services(self.services.as_ref(), gossip_flush).await;
 
         self.database.shutdown();

@@ -48,7 +48,6 @@ use std::{
     ops::Deref,
     sync::Arc,
     time::{
-        Duration,
         Instant,
         SystemTime,
         UNIX_EPOCH,
@@ -60,6 +59,7 @@ use tokio::sync::{
     broadcast,
     mpsc,
     oneshot,
+    watch,
 };
 use tracing::warn;
 
@@ -109,6 +109,10 @@ pub struct Importer {
     /// the block importer stops committing new blocks and waits for
     /// the resolution of the previous one.
     active_import_results: Arc<Semaphore>,
+    /// Set to `true` when the node starts to shut down. A commit that waits
+    /// for a permit then returns an error instead of committing a block that
+    /// no subscriber will process.
+    stopping: watch::Sender<bool>,
     inner: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -173,6 +177,7 @@ impl Importer {
             broadcast,
             commands: sender,
             active_import_results: Arc::new(Semaphore::new(max_block_notify_buffer)),
+            stopping: watch::channel(false).0,
             guard: Semaphore::new(1),
             inner: Some(inner),
         }
@@ -211,6 +216,34 @@ impl Importer {
             }
         }
     }
+
+    /// Ends every commit that waits for a permit, now or later, with an error.
+    /// A commit that gets a permit without a wait still goes through.
+    ///
+    /// Call this at the start of the node shutdown, before the subscribers of
+    /// the import results stop. A subscriber that stops releases its permit;
+    /// without this call a waiting commit would then add a block that no
+    /// subscriber processes.
+    pub fn stop_pending_commits(&self) {
+        self.stopping.send_replace(true);
+    }
+
+    /// Waits until every subscriber of the previous import has finished.
+    /// The wait has no timeout: a timeout would let the on-chain database run
+    /// ahead of a slow subscriber. Only `stop_pending_commits` ends it.
+    async fn acquire_import_permit(&self) -> Result<OwnedSemaphorePermit, Error> {
+        let mut stopping = self.stopping.subscribe();
+        tokio::select! {
+            biased;
+
+            permit = self.active_import_results.clone().acquire_owned() => {
+                permit.map_err(Error::ActiveBlockResultsSemaphoreClosed)
+            }
+            _ = stopping.wait_for(|stopping| *stopping) => {
+                Err(Error::PreviousBlockProcessingNotFinished)
+            }
+        }
+    }
 }
 
 impl Importer {
@@ -233,22 +266,7 @@ impl Importer {
     ) -> Result<(), Error> {
         let _guard = self.lock()?;
 
-        // Await until all receivers of the notification process the result.
-        const TIMEOUT: u64 = 20;
-        let await_result = tokio::time::timeout(
-            Duration::from_secs(TIMEOUT),
-            self.active_import_results.clone().acquire_owned(),
-        )
-        .await;
-
-        let Ok(permit) = await_result else {
-            tracing::error!(
-                "The previous block processing \
-                    was not finished for {TIMEOUT} seconds."
-            );
-            return Err(Error::PreviousBlockProcessingNotFinished)
-        };
-        let permit = permit.map_err(Error::ActiveBlockResultsSemaphoreClosed)?;
+        let permit = self.acquire_import_permit().await?;
 
         self.run_commit_result(permit, CommitInput::Uncommitted(result))
             .await
@@ -671,22 +689,7 @@ impl Importer {
         let result = self.run_prepare_import_result(sealed_block).await?;
         let execute_time = start.elapsed().as_secs_f64();
 
-        // Await until all receivers of the notification process the result.
-        const TIMEOUT: u64 = 20;
-        let await_result = tokio::time::timeout(
-            Duration::from_secs(TIMEOUT),
-            self.active_import_results.clone().acquire_owned(),
-        )
-        .await;
-
-        let Ok(permit) = await_result else {
-            tracing::error!(
-                "The previous block processing \
-                     was not finished for {TIMEOUT} seconds."
-            );
-            return Err(Error::PreviousBlockProcessingNotFinished)
-        };
-        let permit = permit.map_err(Error::ActiveBlockResultsSemaphoreClosed)?;
+        let permit = self.acquire_import_permit().await?;
 
         let start = Instant::now();
         let commit_result = self
