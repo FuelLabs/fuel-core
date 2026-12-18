@@ -179,8 +179,10 @@ If your test if taking more than 5 minutes on the CI, you need to edit the `.con
 
 ### Releasing
 
-Each release should have its own new version of the `fuel_core_upgradable_executor::Executor` regardless of minor or major release. The version of the executor should grow without gaps.
-If publishing the release fails or the release is invalid and
+See the full step-by-step guide in [docs/developers/releasing.md](docs/developers/releasing.md) for branching, version bumps, changelog generation, local verification, and GitHub release publishing.
+
+Each release should have its own entry in `fuel_core_upgradable_executor::Executor::CRATE_VERSIONS`. The version of the executor (`LATEST_STATE_TRANSITION_VERSION`) must grow without gaps whenever a state transition change is released (off-chain-only releases reuse the current STF version by updating the latest `CRATE_VERSIONS` key).
+If publishing a state-transition release fails or the release is invalid and
 we don't plan to upgrade the network to use this release, 
 we still need to increase the version. 
 The network can easily skip releases by upgrading to the old state transition function.
