@@ -33,7 +33,9 @@ jobs:
     # via the shared FuelLabs workflow. Pushes to GHCR; ECR Public is mirrored below.
     uses: FuelLabs/github-actions/.github/workflows/docker-build-push.yml@c2b9e5cd3e20180538f1b2d2841636e85eddfab4
     secrets:
-      REGISTRY_USERNAME: ${{ github.repository_owner }}
+      # Not the repository owner: secrets are masked, and GitHub drops the `metadata` output
+      # the mirror job needs if it contains a masked value (`FuelLabs` is in the image labels).
+      REGISTRY_USERNAME: ${{ github.actor }}
       REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
     with:
       auth-mode: registry-login
