@@ -42,7 +42,7 @@ Example: `v0.47.4`, cut from `release/v0.47.3` after `master` moved to `0.48.x`.
 | New release branch | `release/vX.Y.Z` | `release/v0.47.4` |
 | Cherry-pick PRs | head `cherrypick/...`, base `release/vX.Y.Z` | [#3273](https://github.com/FuelLabs/fuel-core/pull/3273) |
 | Comparison PR (review + CI only, **never merged**) | head `release/vX.Y.Z`, base `release/vA.B.C` | [#3267](https://github.com/FuelLabs/fuel-core/pull/3267) `[DO NOT MERGE] Release v0.47.4` |
-| Tag commit | head of `release/vX.Y.Z` | `d0f7951a0e` (`Generate changelog for v.0.47.4`) |
+| Tag commit | head of `release/vX.Y.Z` | `6241f5c3b9` (`(cherrypick) Improve redis publish performance (#3272) (#3273)`) |
 
 ```bash
 git fetch origin --tags
@@ -205,10 +205,10 @@ Once the GitHub Release is published, two workflows run automatically:
    ```
 
 ### 2. `Docker Images` workflow (`release: published`)
-Builds and pushes multi-arch (`linux/amd64`, `linux/arm64`) and auxiliary images tagged with `X.Y.Z` / `vX.Y.Z` to GHCR (`ghcr.io/fuellabs/*`) and Amazon ECR Public (`fuellabs/*`):
-- `fuel-core`
-- `fuel-core-debug` (with `DEBUG_SYMBOLS=true`)
-- `fuel-core-e2e-client`
+Builds and pushes images tagged with `X.Y.Z` / `vX.Y.Z` to GHCR (`ghcr.io/fuellabs/*`) and Amazon ECR Public (`fuellabs/*`):
+- `fuel-core`: multi-arch (`linux/amd64`, `linux/arm64`), built natively per arch, pushed to GHCR, then mirrored to ECR Public.
+- `fuel-core-debug` (with `DEBUG_SYMBOLS=true`): single-arch (runner arch, `linux/amd64`).
+- `fuel-core-e2e-client`: single-arch (runner arch, `linux/amd64`).
 
 ### 3. Automated Follow-ups
 - **Downstream notification:** [`releasy-dependency-commits.yml`](../../.github/workflows/releasy-dependency-commits.yml) notifies `FuelLabs/fuels-rs` (via [`repo-plan.toml`](../../.github/workflows/repo-plan.toml)) on pushes to `master`.
