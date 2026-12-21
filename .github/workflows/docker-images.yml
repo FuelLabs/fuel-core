@@ -194,7 +194,7 @@ jobs:
         with:
           context: .
           file: deployment/Dockerfile
-          build-args: "DEBUG_SYMBOLS=true"
+          build-args: "DEBUG_SYMBOLS=line-tables-only"
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
