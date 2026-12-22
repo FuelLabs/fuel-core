@@ -1083,6 +1083,58 @@ async fn supplied_transactions_require_opt_in_for_fee_policies_and_extra_mints()
     }
 }
 
+#[tokio::test]
+async fn supplied_mints_are_only_allowed_at_the_end_of_a_predefined_block() {
+    let mut ctx = TestContextBuilder::new()
+        .with_prev_da_height(0u64.into())
+        .build_with_executor(MockExecutorWithCapture::default());
+    ctx.config.enable_fee_assets = true;
+    ctx.db.state_transition_bytecode_version =
+        fuel_core_types::blockchain::header::FEE_ASSET_STATE_TRANSITION_VERSION;
+    let producer = ctx.producer();
+    let height = 1u32.into();
+    let header = PartialBlockHeader {
+        consensus: ConsensusHeader {
+            height,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let script = Transaction::Script(Script::default());
+    let mut announcement = Mint::default();
+    *announcement.mint_asset_id_mut() = [1; 32].into();
+    let announcement = Transaction::Mint(announcement);
+    let base_mint = Transaction::Mint(Mint::default());
+
+    let direct = producer
+        .produce_and_execute_block_transactions(
+            height,
+            Tai64::now(),
+            vec![script.clone(), announcement.clone()],
+        )
+        .await;
+    let predefined = Block::new(
+        header,
+        vec![announcement, script, base_mint],
+        &[],
+        Default::default(),
+        #[cfg(feature = "fault-proving")]
+        &Default::default(),
+    )
+    .unwrap();
+    let from_file = producer
+        .produce_and_execute_predefined(&predefined, ())
+        .await;
+
+    for result in [direct.map(|_| ()), from_file.map(|_| ())] {
+        let err = result.unwrap_err();
+        assert!(
+            err.to_string().contains("end of a predefined block"),
+            "{err}"
+        );
+    }
+}
+
 struct TestContext<Executor> {
     config: Config,
     db: MockDb,

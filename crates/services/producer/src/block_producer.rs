@@ -208,6 +208,7 @@ where
             );
             transactions_source.pop();
         }
+        ensure_no_mints(&transactions_source)?;
 
         let component = Components {
             fee_asset_gas_prices,
@@ -397,6 +398,7 @@ where
             |_, header, _| {
                 std::future::ready(
                     self.check_supplied_transactions(header, &transactions)
+                        .and_then(|()| ensure_no_mints(&transactions))
                         .map(|()| transactions),
                 )
             },
@@ -517,6 +519,14 @@ where
         })
         .await
     }
+}
+
+fn ensure_no_mints(txs: &[Transaction]) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !txs.iter().any(Transaction::is_mint),
+        "Mints can only be supplied at the end of a predefined block"
+    );
+    Ok(())
 }
 
 fn has_fee_asset_policy(tx: &Transaction) -> bool {
