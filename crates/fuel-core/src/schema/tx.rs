@@ -30,6 +30,7 @@ use crate::{
     schema::{
         ReadViewProvider,
         coins::ExcludeInput,
+        connection_complexity,
         gas_price::EstimateGasPriceExt,
         scalars::{
             Address,
@@ -217,9 +218,10 @@ impl TxQuery {
     }
 
     // We assume that each block has 100 transactions.
-    #[graphql(complexity = "{\
-        (query_costs().tx_get + child_complexity) \
-        * (first.unwrap_or_default() as usize + last.unwrap_or_default() as usize)
+    #[graphql(complexity = "{
+        let count = first.unwrap_or_default().max(0) as usize
+            + last.unwrap_or_default().max(0) as usize;
+        connection_complexity(count, query_costs().tx_get, child_complexity, 0)?
     }")]
     async fn transactions(
         &self,
@@ -300,10 +302,11 @@ impl TxQuery {
         .await
     }
 
-    #[graphql(complexity = "{\
-        query_costs().storage_iterator\
-        + first.unwrap_or_default() as usize * (child_complexity + query_costs().storage_read) \
-        + last.unwrap_or_default() as usize * (child_complexity + query_costs().storage_read) \
+    #[graphql(complexity = "{
+        let count = first.unwrap_or_default().max(0) as usize
+            + last.unwrap_or_default().max(0) as usize;
+        let costs = query_costs();
+        connection_complexity(count, costs.storage_read, child_complexity, costs.storage_iterator)?
     }")]
     async fn transactions_by_owner(
         &self,

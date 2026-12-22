@@ -53,6 +53,10 @@ use rand::{
     prelude::StdRng,
 };
 use rstest::rstest;
+use serde_json::{
+    Value,
+    json,
+};
 use std::{
     ops::Deref,
     time::Duration,
@@ -392,6 +396,151 @@ async fn get_full_block_with_tx() {
     let block = client.full_block_by_height(1).await.unwrap().unwrap();
     assert_eq!(block.header.height.0, 1);
     assert_eq!(block.transactions.len(), 2 /* mint + our tx */);
+}
+
+const BLOCK_TRANSACTION_PAGE_FIELDS: &str = "
+    edges { cursor node { id } }
+    pageInfo { startCursor endCursor hasNextPage hasPreviousPage }
+";
+
+async fn block_transaction_page(url: &str, height: u32, arguments: &str) -> Value {
+    let query = format!(
+        r#"{{ block(height: "{height}") {{
+            transactionsConnection{arguments} {{ {BLOCK_TRANSACTION_PAGE_FIELDS} }}
+        }} }}"#,
+    );
+    let result = send_graph_ql_query(url, &query).await;
+    serde_json::from_str(&result).unwrap()
+}
+
+#[tokio::test]
+async fn block_transactions_connection_pages_in_block_order() {
+    let mut config = Config::local_node();
+    config.block_production = Trigger::Never;
+    config.graphql_config.database_batch_size = 32;
+    let srv = FuelService::from_database(Database::default(), config)
+        .await
+        .unwrap();
+    let client = FuelClient::from(srv.bound_address);
+    let url = format!("http://{}/v1/graphql", srv.bound_address);
+
+    let mut rng = StdRng::seed_from_u64(2322);
+    for i in 0..102 {
+        client.submit(&make_tx(&mut rng, i, 100_000)).await.unwrap();
+    }
+    client.produce_blocks(2, None).await.unwrap();
+
+    let query = format!(
+        r#"query Page($first: Int) {{ block(height: "1") {{
+            transactionIds
+            transactions {{ id }}
+            transactionsConnection(first: $first) {{ {BLOCK_TRANSACTION_PAGE_FIELDS} }}
+        }} }}"#,
+    );
+    let result = send_graph_ql_query(&url, &query).await;
+    let response: Value = serde_json::from_str(&result).unwrap();
+    assert!(response.get("errors").is_none(), "{response}");
+    let block = &response["data"]["block"];
+    let expected_ids = block["transactionIds"].as_array().unwrap();
+    assert_eq!(expected_ids.len(), 103);
+    let legacy_ids: Vec<_> = block["transactions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tx| &tx["id"])
+        .collect();
+    assert!(legacy_ids.into_iter().eq(expected_ids));
+
+    let first = &block["transactionsConnection"];
+    let end_cursor = &first["pageInfo"]["endCursor"];
+    let second =
+        block_transaction_page(&url, 1, &format!("(first: 100, after: {end_cursor})"))
+            .await;
+    assert!(second.get("errors").is_none(), "{second}");
+    let second = &second["data"]["block"]["transactionsConnection"];
+
+    for (page, ids, previous, next) in [
+        (first, &expected_ids[..100], false, true),
+        (second, &expected_ids[100..], true, false),
+    ] {
+        let edges = page["edges"].as_array().unwrap();
+        assert!(edges.iter().map(|edge| &edge["node"]["id"]).eq(ids));
+        assert_eq!(page["pageInfo"]["hasPreviousPage"], previous);
+        assert_eq!(page["pageInfo"]["hasNextPage"], next);
+        assert_eq!(page["pageInfo"]["startCursor"], edges[0]["cursor"]);
+        assert_eq!(
+            page["pageInfo"]["endCursor"],
+            edges[edges.len() - 1]["cursor"]
+        );
+    }
+
+    let first_cursor = &first["pageInfo"]["startCursor"];
+    let response =
+        block_transaction_page(&url, 1, &format!("(first: 1, after: {first_cursor})"))
+            .await;
+    assert!(response.get("errors").is_none(), "{response}");
+    let page = &response["data"]["block"]["transactionsConnection"];
+    assert_eq!(page["edges"][0]["node"]["id"], expected_ids[1]);
+    assert_eq!(page["pageInfo"]["hasPreviousPage"], true);
+
+    let foreign =
+        block_transaction_page(&url, 2, &format!("(after: {first_cursor})")).await;
+    assert_eq!(
+        foreign["errors"][0]["message"],
+        "Invalid block transaction cursor"
+    );
+
+    let last_cursor = &second["pageInfo"]["endCursor"];
+    for (height, arguments, previous, next) in [
+        (0, String::new(), false, false),
+        (1, format!("(after: {last_cursor})"), true, false),
+        (1, "(first: 0)".to_owned(), false, true),
+    ] {
+        let response = block_transaction_page(&url, height, &arguments).await;
+        assert!(response.get("errors").is_none(), "{response}");
+        assert_eq!(
+            response["data"]["block"]["transactionsConnection"],
+            json!({
+                "edges": [],
+                "pageInfo": { "startCursor": null, "endCursor": null,
+                    "hasPreviousPage": previous, "hasNextPage": next },
+            }),
+        );
+    }
+}
+
+#[tokio::test]
+async fn block_transactions_connection_checks_arguments_and_complexity() {
+    let srv = FuelService::from_database(Database::default(), Config::local_node())
+        .await
+        .unwrap();
+    let client = FuelClient::from(srv.bound_address);
+    client.produce_blocks(1, None).await.unwrap();
+    let url = format!("http://{}/v1/graphql", srv.bound_address);
+
+    for (arguments, error) in [
+        ("(first: -1)", "`first` must be non-negative"),
+        (r#"(after: "invalid!")"#, "Invalid block transaction cursor"),
+    ] {
+        let response = block_transaction_page(&url, 1, arguments).await;
+        assert_eq!(response["errors"][0]["message"], error);
+    }
+
+    let query = r#"{ blocks(last: 1) {
+        nodes { transactionsConnection { nodes { rawPayload } } }
+    } }"#;
+    let result = send_graph_ql_query(&url, query).await;
+    let response: Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(response["errors"][0]["message"], "Query is too complex.");
+
+    let query =
+        query.replace("transactionsConnection", "transactionsConnection(first: 1)");
+    let result = send_graph_ql_query(&url, &query).await;
+    let response: Value = serde_json::from_str(&result).unwrap();
+    assert!(response.get("errors").is_none(), "{response}");
+    let payload = &response["data"]["blocks"]["nodes"][0]["transactionsConnection"]["nodes"]
+        [0]["rawPayload"];
+    assert!(payload.as_str().unwrap().starts_with("0x"));
 }
 
 #[tokio::test]
