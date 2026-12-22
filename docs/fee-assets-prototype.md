@@ -32,7 +32,7 @@ Producer and follower RPCs with `--enable-fee-assets` expose rates published on 
 
 ## Testnet producer settings
 
-Roll out the binary with `--enable-fee-assets` omitted. Local admission then accepts only implicit base-asset fees, and the producer creates a single base-asset Mint even with rates configured. Peer block validation and mandatory L1 inclusion always follow the active STF. Upgrade block readers before the first producer opts in on STF 36. If the network's L1 contract can relay signed transactions carrying `FeeAsset`, upgrade readers before activating STF 36. To serve quotes from a follower, run it with `--poa-instant=false --enable-fee-assets`.
+Roll out the binary with `--enable-fee-assets` omitted. Local admission then accepts only implicit base-asset fees, and the producer creates a single base-asset Mint even with rates configured. Peer block validation and mandatory L1 inclusion always follow the active STF. Upgrade block readers before the first producer opts in on STF 36. If the network's L1 contract can relay signed transactions carrying `FeeAsset`, upgrade readers before activating STF 36. To serve quotes from a follower, run it with `--poa-instant=false --enable-fee-assets`. An RPC also needs `--enable-fee-assets` to accept these transactions, as does every sentry that relays them to an opted-in producer. A node without the flag rejects them and doesn't relay them.
 
 Pass the following JSON file to `fuel-core run --enable-fee-assets --fee-asset-price-feed <path>` to price canonical testnet FUEL using the O2 testnet proxy. The base asset comes from the chain's consensus parameters. The feed IDs below are the testnet faucet markets with live records. The key in `assets` is the canonical token the wallet spends.
 

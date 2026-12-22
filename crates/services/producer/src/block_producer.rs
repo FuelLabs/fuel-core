@@ -520,8 +520,15 @@ where
 }
 
 fn has_fee_asset_policy(tx: &Transaction) -> bool {
-    tx.as_script()
-        .is_some_and(|script| script.policies().is_set(PolicyType::FeeAsset))
+    let policies = match tx {
+        Transaction::Script(tx) => tx.policies(),
+        Transaction::Create(tx) => tx.policies(),
+        Transaction::Upgrade(tx) => tx.policies(),
+        Transaction::Upload(tx) => tx.policies(),
+        Transaction::Blob(tx) => tx.policies(),
+        Transaction::Mint(_) => return false,
+    };
+    policies.is_set(PolicyType::FeeAsset)
 }
 
 fn mint_prices(

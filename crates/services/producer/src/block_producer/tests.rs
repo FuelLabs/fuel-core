@@ -1023,7 +1023,10 @@ async fn supplied_transactions_require_opt_in_for_fee_policies_and_extra_mints()
         field::Policies,
         policies::PolicyType,
     };
-    let mut producer = TestContext::default().producer();
+    let mut producer = TestContextBuilder::new()
+        .with_prev_da_height(0u64.into())
+        .build_with_executor(MockExecutorWithCapture::default())
+        .producer();
     producer.view_provider.state_transition_bytecode_version =
         fuel_core_types::blockchain::header::FEE_ASSET_STATE_TRANSITION_VERSION;
     let height = 1u32.into();
@@ -1034,11 +1037,21 @@ async fn supplied_transactions_require_opt_in_for_fee_policies_and_extra_mints()
         },
         ..Default::default()
     };
-    let mut explicit = Script::default();
-    explicit.policies_mut().set(PolicyType::FeeAsset, Some(0));
+    fn explicit<T: Default + Policies>() -> T {
+        let mut tx = T::default();
+        tx.policies_mut().set(PolicyType::FeeAsset, Some(0));
+        tx
+    }
     let mut extra = Mint::default();
     *extra.mint_asset_id_mut() = [1; 32].into();
-    for tx in [Transaction::Script(explicit), Transaction::Mint(extra)] {
+    for tx in [
+        Transaction::Script(explicit()),
+        Transaction::Create(explicit()),
+        Transaction::Upgrade(explicit()),
+        Transaction::Upload(explicit()),
+        Transaction::Blob(explicit()),
+        Transaction::Mint(extra),
+    ] {
         let direct = producer
             .produce_and_execute_block_transactions(
                 height,
@@ -1048,7 +1061,7 @@ async fn supplied_transactions_require_opt_in_for_fee_policies_and_extra_mints()
             .await;
         let predefined = Block::new(
             header,
-            vec![tx, Transaction::Mint(Mint::default())],
+            vec![tx.clone(), Transaction::Mint(Mint::default())],
             &[],
             Default::default(),
             #[cfg(feature = "fault-proving")]
@@ -1058,7 +1071,13 @@ async fn supplied_transactions_require_opt_in_for_fee_policies_and_extra_mints()
         let from_file = producer
             .produce_and_execute_predefined(&predefined, ())
             .await;
-        for err in [direct.unwrap_err(), from_file.unwrap_err()] {
+        let mut results = vec![direct.map(|_| ()), from_file.map(|_| ())];
+        if !tx.is_mint() {
+            let dry_run = producer.dry_run(vec![tx], None, None, None, None, false);
+            results.push(dry_run.await.map(|_| ()));
+        }
+        for result in results {
+            let err = result.unwrap_err();
             assert!(err.to_string().contains("not enabled"), "{err}");
         }
     }
