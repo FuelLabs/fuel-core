@@ -1,5 +1,6 @@
 // Define arguments
 
+use ed25519_dalek::Signer;
 use fuel_core::service::config::Trigger;
 use fuel_core_chain_config::{
     ChainConfig,
@@ -15,10 +16,7 @@ use fuel_core_types::{
         RegId,
         op,
     },
-    fuel_crypto::{
-        coins_bip32::ecdsa::signature::Signer,
-        *,
-    },
+    fuel_crypto::*,
     fuel_tx::{
         AssetId,
         Finalizable,

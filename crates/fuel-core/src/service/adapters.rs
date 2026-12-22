@@ -596,7 +596,12 @@ impl fuel_core_shared_sequencer::ports::Signer for FuelBlockSigner {
             .verifying_key()
             .expect("Invalid public key")
             .expect("Public key not available");
-        cosmrs::crypto::PublicKey::from(pubkey)
+        // cosmrs still uses an older k256, so convert through bytes.
+        cosmrs::tendermint::PublicKey::from_raw_secp256k1(
+            pubkey.to_sec1_point(true).as_bytes(),
+        )
+        .expect("Encoded from a valid public key")
+        .into()
     }
 
     fn is_available(&self) -> bool {

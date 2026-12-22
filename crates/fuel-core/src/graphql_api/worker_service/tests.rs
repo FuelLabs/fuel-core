@@ -364,6 +364,7 @@ async fn catch_up_applies_live_blocks_without_revalidating_dropped_stream_events
         off_chain_database: database.clone(),
         base_asset_id: Default::default(),
         shared_state: SharedState {
+            fee_asset_rates: Default::default(),
             block_height_subscription_handler: Default::default(),
             block_subscription: tokio::sync::broadcast::channel(1).0,
         },

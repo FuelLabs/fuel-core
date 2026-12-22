@@ -60,7 +60,7 @@ fuel-core-upgradable-executor = { path = "../crates/services/upgradable-executor
 futures = { workspace = true }
 insta = { workspace = true }
 itertools = { workspace = true }
-k256 = { version = "0.13.3", features = ["ecdsa-core"] }
+k256 = { version = "0.14", features = ["pkcs8"] }
 postcard = { workspace = true }
 primitive-types = { workspace = true, default-features = false }
 prost = { workspace = true }
