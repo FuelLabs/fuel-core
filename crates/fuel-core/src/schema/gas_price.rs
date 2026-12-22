@@ -86,7 +86,8 @@ pub struct EstimateGasPriceQuery {}
 #[derive(SimpleObject)]
 struct FeeAssetQuote {
     asset_id: AssetId,
-    /// Published asset and base gas prices form the exact announced exchange rate.
+    /// Asset and base gas prices last published on chain, with the asset price rounded up.
+    /// Use gasPrice to estimate fees.
     rate_numerator: U64,
     rate_denominator: U64,
     announcement_height: U32,

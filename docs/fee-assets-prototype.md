@@ -21,7 +21,7 @@ After inclusion, both `SuccessStatus` and `FailureStatus` expose `totalFee`, the
 
 Preconfirmation `totalFee` uses the same units. Read the asset from the Change output selected by the signed transaction’s `FeeAsset` policy. If the transaction is unavailable, wait for the finalized `feeAssetId` before displaying the fee.
 
-Producer and follower RPCs with `--enable-fee-assets` expose rates published on chain once STF 36 is active. With the flag off, `feeAssetQuotes` returns an empty list. The two rate fields are the fee asset gas price and base gas price from the most recent positive-base-price Mint pair. Their quotient is the exchange rate.
+Producer and follower RPCs with `--enable-fee-assets` expose rates published on chain once STF 36 is active. With the flag off, `feeAssetQuotes` returns an empty list. The two rate fields are the fee asset gas price and base gas price from the most recent positive-base-price Mint pair. Their quotient is the last published exchange rate, with the asset price rounded up. To estimate fees, use `gasPrice` instead. A producer calculates it from its current unrounded rate, which can be newer than the published one.
 
 ```graphql
 {

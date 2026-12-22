@@ -389,7 +389,8 @@ type FailureStatus {
 type FeeAssetQuote {
 	assetId: AssetId!
 	"""
-	Published asset and base gas prices form the exact announced exchange rate.
+	Asset and base gas prices last published on chain, with the asset price rounded up.
+	Use gasPrice to estimate fees.
 	"""
 	rateNumerator: U64!
 	rateDenominator: U64!
