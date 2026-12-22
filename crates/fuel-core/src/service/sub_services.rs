@@ -140,6 +140,7 @@ pub fn init_sub_services(
     config: &Config,
     database: CombinedDatabase,
     block_production_ready_signal: ReadySignal,
+    off_chain_indexer_ready: ReadySignal,
 ) -> anyhow::Result<(SubServices, SharedState)> {
     let chain_config = config.snapshot_reader.chain_config();
     anyhow::ensure!(
@@ -259,6 +260,7 @@ pub fn init_sub_services(
             .map(|adapter| {
                 adapter
                     .with_quorum_disruption_budget(leader_lock.quorum_disruption_budget)
+                    .with_off_chain_indexer_ready(off_chain_indexer_ready.clone())
             })
         })
         .transpose()?;
@@ -500,6 +502,7 @@ pub fn init_sub_services(
     let poa_adapter = PoAAdapter::new(poa.as_ref().map(|service| service.shared.clone()));
     let readiness = Readiness::new(
         ready_signal_for_graphql,
+        off_chain_indexer_ready.clone(),
         poa.as_ref().map(|service| service.shared.clone()),
     );
 
@@ -554,6 +557,7 @@ pub fn init_sub_services(
         continue_on_error: config.continue_on_error,
         block_subscriptions_queue: config.graphql_config.block_subscriptions_queue,
         consensus_parameters: &chain_config.consensus_parameters,
+        off_chain_indexer_ready,
     };
     let graphql_worker =
         fuel_core_graphql_api::worker_service::new_service(graphql_worker_context)?;

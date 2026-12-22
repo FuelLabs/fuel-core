@@ -6,6 +6,7 @@ use crate::{
         P2PAdapter,
         PoAAdapter,
         TxPoolAdapter,
+        ready_signal::ReadySignal,
     },
 };
 use anyhow::anyhow;
@@ -159,6 +160,7 @@ pub struct RedisLeaderLeaseAdapter {
     /// hot path uses the cheap quorum-gated check instead of the
     /// all-nodes scan.
     reconciled_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    off_chain_indexer_ready: Option<ReadySignal>,
 }
 
 /// Outcome of a single per-node `promote_leader.lua` call. Distinguishes
@@ -278,7 +280,13 @@ impl RedisLeaderLeaseAdapter {
             reconciled_generation: std::sync::Arc::new(
                 std::sync::atomic::AtomicU64::new(u64::MAX),
             ),
+            off_chain_indexer_ready: None,
         })
+    }
+
+    pub fn with_off_chain_indexer_ready(mut self, signal: ReadySignal) -> Self {
+        self.off_chain_indexer_ready = Some(signal);
+        self
     }
 
     pub fn with_quorum_disruption_budget(
@@ -1074,6 +1082,16 @@ impl RedisLeaderLeaseAdapter {
 
     async fn can_produce_block(&self) -> anyhow::Result<bool> {
         tracing::debug!("Checking Redis leader lock");
+        if self
+            .off_chain_indexer_ready
+            .as_ref()
+            .is_some_and(|signal| !signal.is_ready())
+        {
+            tracing::debug!(
+                "Off-chain index is behind; not acquiring or extending leader lock"
+            );
+            return Ok(false);
+        }
         if self.has_lease_owner_quorum().await? {
             tracing::debug!(
                 quorum = self.quorum,
