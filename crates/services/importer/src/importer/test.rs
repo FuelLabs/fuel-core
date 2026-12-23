@@ -48,6 +48,42 @@ use tokio::sync::{
     broadcast::error::TryRecvError,
 };
 
+#[test]
+fn block_fee_metric_counts_burned_fees_in_base_units() {
+    use fuel_core_types::fuel_tx::{
+        Output,
+        Transaction,
+        TransactionBuilder,
+    };
+
+    let fuel = [1; 32].into();
+    let script = TransactionBuilder::script(vec![], vec![])
+        .add_output(Output::change(Default::default(), 0, fuel))
+        .fee_asset(0)
+        .finalize_as_transaction();
+    let mint = |asset, price| {
+        Transaction::mint(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            0,
+            asset,
+            price,
+        )
+        .into()
+    };
+    let transactions = [
+        Transaction::Script(Default::default()),
+        script,
+        mint(fuel, 5),
+        mint(Default::default(), 2),
+    ];
+    assert_eq!(
+        super::block_fee_in_base_units(&transactions, [7, 13, 0, 0].into_iter()),
+        7 + 5
+    );
+}
+
 mockall::mock! {
     pub Database {}
 
@@ -389,10 +425,22 @@ async fn execute_and_commit_assert(
     verifier: MockBlockVerifier,
 ) -> Result<(), Error> {
     let expected_to_broadcast = sealed_block.clone();
-    let importer = Importer::default_config(underlying_db, executor, verifier);
+    let (committed, observed) = std::sync::mpsc::channel();
+    let importer = Importer::new_with_observer(
+        Default::default(),
+        Default::default(),
+        underlying_db,
+        executor,
+        verifier,
+        move |block| committed.send(block.id()).unwrap(),
+    );
 
     let mut imported_blocks = importer.subscribe();
     let result = importer.execute_and_commit(sealed_block).await;
+    assert_eq!(
+        observed.try_recv().ok(),
+        result.is_ok().then(|| expected_to_broadcast.entity.id())
+    );
 
     if result.is_ok() {
         let actual_sealed_block = imported_blocks.try_recv().unwrap();

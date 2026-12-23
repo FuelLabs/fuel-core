@@ -842,7 +842,10 @@ mod dry_run {
     }
 }
 
-use fuel_core_types::fuel_tx::field::MintGasPrice;
+use fuel_core_types::fuel_tx::field::{
+    MintAssetId,
+    MintGasPrice,
+};
 use proptest::{
     prop_compose,
     proptest,
@@ -858,8 +861,13 @@ prop_compose! {
             ..Default::default()
         };
 
-        let mint = Transaction::Mint(inner_mint);
-        txs.push(mint);
+        if height % 2 == 0 {
+            let mut announcement = inner_mint.clone();
+            *announcement.mint_asset_id_mut() = [1; 32].into();
+            *announcement.gas_price_mut() = 5;
+            txs.push(Transaction::Mint(announcement));
+        }
+        txs.push(Transaction::Mint(inner_mint));
         let header = PartialBlockHeader {
             consensus: ConsensusHeader {
                 height: (height as u32).into(),
@@ -889,10 +897,14 @@ fn ctx_for_block(
 ) -> TestContext<MockExecutorWithCapture> {
     let prev_height = block.header().height().pred().unwrap();
     let prev_da_height = block.header().da_height().as_u64() - 1;
-    TestContextBuilder::new()
+    let mut ctx = TestContextBuilder::new()
         .with_prev_height(prev_height)
         .with_prev_da_height(prev_da_height.into())
-        .build_with_executor(executor)
+        .build_with_executor(executor);
+    ctx.config.enable_fee_assets = true;
+    ctx.db.state_transition_bytecode_version =
+        fuel_core_types::blockchain::header::FEE_ASSET_STATE_TRANSITION_VERSION;
+    ctx
 }
 
 // gas_price
@@ -986,7 +998,13 @@ proptest! {
 
         // then
         let captured = executor.captured.lock().unwrap();
-        let txs_source = &captured.as_ref().unwrap().transactions_source;
+        let component = captured.as_ref().unwrap();
+        for mint in block.transactions().iter().rev().skip(1).map_while(Transaction::as_mint) {
+            let price = &component.fee_asset_gas_prices[mint.mint_asset_id()];
+            assert!(price.announce);
+            assert_eq!(price.gas_price, *mint.gas_price());
+        }
+        let txs_source = &component.transactions_source;
         let has_a_mint = txs_source.iter().any(|tx| matches!(tx, Transaction::Mint(_)));
         assert!(!has_a_mint);
     }
@@ -997,6 +1015,124 @@ fn multithreaded_runtime() -> tokio::runtime::Runtime {
         .enable_all()
         .build()
         .unwrap()
+}
+
+#[tokio::test]
+async fn supplied_transactions_require_opt_in_for_fee_policies_and_extra_mints() {
+    use fuel_tx::{
+        field::Policies,
+        policies::PolicyType,
+    };
+    let mut producer = TestContextBuilder::new()
+        .with_prev_da_height(0u64.into())
+        .build_with_executor(MockExecutorWithCapture::default())
+        .producer();
+    producer.view_provider.state_transition_bytecode_version =
+        fuel_core_types::blockchain::header::FEE_ASSET_STATE_TRANSITION_VERSION;
+    let height = 1u32.into();
+    let header = PartialBlockHeader {
+        consensus: ConsensusHeader {
+            height,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    fn explicit<T: Default + Policies>() -> T {
+        let mut tx = T::default();
+        tx.policies_mut().set(PolicyType::FeeAsset, Some(0));
+        tx
+    }
+    let mut extra = Mint::default();
+    *extra.mint_asset_id_mut() = [1; 32].into();
+    for tx in [
+        Transaction::Script(explicit()),
+        Transaction::Create(explicit()),
+        Transaction::Upgrade(explicit()),
+        Transaction::Upload(explicit()),
+        Transaction::Blob(explicit()),
+        Transaction::Mint(extra),
+    ] {
+        let direct = producer
+            .produce_and_execute_block_transactions(
+                height,
+                Tai64::now(),
+                vec![tx.clone()],
+            )
+            .await;
+        let predefined = Block::new(
+            header,
+            vec![tx.clone(), Transaction::Mint(Mint::default())],
+            &[],
+            Default::default(),
+            #[cfg(feature = "fault-proving")]
+            &Default::default(),
+        )
+        .unwrap();
+        let from_file = producer
+            .produce_and_execute_predefined(&predefined, ())
+            .await;
+        let mut results = vec![direct.map(|_| ()), from_file.map(|_| ())];
+        if !tx.is_mint() {
+            let dry_run = producer.dry_run(vec![tx], None, None, None, None, false);
+            results.push(dry_run.await.map(|_| ()));
+        }
+        for result in results {
+            let err = result.unwrap_err();
+            assert!(err.to_string().contains("not enabled"), "{err}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn supplied_mints_are_only_allowed_at_the_end_of_a_predefined_block() {
+    let mut ctx = TestContextBuilder::new()
+        .with_prev_da_height(0u64.into())
+        .build_with_executor(MockExecutorWithCapture::default());
+    ctx.config.enable_fee_assets = true;
+    ctx.db.state_transition_bytecode_version =
+        fuel_core_types::blockchain::header::FEE_ASSET_STATE_TRANSITION_VERSION;
+    let producer = ctx.producer();
+    let height = 1u32.into();
+    let header = PartialBlockHeader {
+        consensus: ConsensusHeader {
+            height,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let script = Transaction::Script(Script::default());
+    let mut announcement = Mint::default();
+    *announcement.mint_asset_id_mut() = [1; 32].into();
+    let announcement = Transaction::Mint(announcement);
+    let base_mint = Transaction::Mint(Mint::default());
+
+    let direct = producer
+        .produce_and_execute_block_transactions(
+            height,
+            Tai64::now(),
+            vec![script.clone(), announcement.clone()],
+        )
+        .await;
+    let predefined = Block::new(
+        header,
+        vec![announcement, script, base_mint],
+        &[],
+        Default::default(),
+        #[cfg(feature = "fault-proving")]
+        &Default::default(),
+    )
+    .unwrap();
+    let from_file = producer
+        .produce_and_execute_predefined(&predefined, ())
+        .await;
+
+    for result in [direct.map(|_| ()), from_file.map(|_| ())] {
+        let err = result.unwrap_err();
+        assert!(
+            err.to_string().contains("end of a predefined block"),
+            "{err}"
+        );
+    }
 }
 
 struct TestContext<Executor> {

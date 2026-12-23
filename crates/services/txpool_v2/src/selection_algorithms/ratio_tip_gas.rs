@@ -1,3 +1,10 @@
+use fuel_core_types::{
+    fuel_tx::AssetId,
+    services::txpool::{
+        FeeAssetPrices,
+        FeeRate,
+    },
+};
 use std::{
     cmp::{
         Ordering,
@@ -81,6 +88,7 @@ where
     S: RatioTipGasSelectionAlgorithmStorage,
 {
     executable_transactions_sorted_tip_gas_ratio: BTreeMap<Reverse<Key>, S::StorageIndex>,
+    rates: BTreeMap<AssetId, FeeRate>,
     new_executable_txs_notifier: tokio::sync::watch::Sender<()>,
 }
 
@@ -91,6 +99,7 @@ where
     pub fn new(new_executable_txs_notifier: tokio::sync::watch::Sender<()>) -> Self {
         Self {
             executable_transactions_sorted_tip_gas_ratio: BTreeMap::new(),
+            rates: Default::default(),
             new_executable_txs_notifier,
         }
     }
@@ -100,15 +109,40 @@ where
         self.executable_transactions_sorted_tip_gas_ratio.is_empty()
     }
 
-    fn key(store_entry: &StorageData) -> Key {
+    fn key(&self, store_entry: &StorageData) -> Key {
         let transaction = &store_entry.transaction;
+        let tip = transaction.fee_asset().map_or(transaction.tip(), |asset| {
+            self.rates.get(&asset).map_or_else(
+                || transaction.base_asset_tip(),
+                |rate| rate.base_units(transaction.tip()),
+            )
+        });
         let tip_gas_ratio =
-            RatioTipGas::new(transaction.tip().saturating_add(1), transaction.max_gas());
+            RatioTipGas::new(tip.saturating_add(1), transaction.max_gas());
 
         Key {
             ratio: tip_gas_ratio,
             creation_instant: store_entry.creation_instant,
             tx_id: transaction.id(),
+        }
+    }
+
+    fn refresh_rates(&mut self, prices: &FeeAssetPrices, storage: &S) {
+        let rates = prices
+            .iter()
+            .filter(|(_, p)| p.observed.is_some())
+            .map(|(id, p)| (*id, p.rate))
+            .collect();
+        if self.rates == rates {
+            return;
+        }
+        self.rates = rates;
+        for id in std::mem::take(&mut self.executable_transactions_sorted_tip_gas_ratio)
+            .into_values()
+        {
+            if let Some(entry) = storage.get(&id) {
+                self.new_executable_transaction(id, entry);
+            }
         }
     }
 
@@ -151,6 +185,7 @@ where
         constraints: Constraints,
         storage: &mut S,
     ) -> RemovedTransactions {
+        self.refresh_rates(&constraints.fee_asset_prices, storage);
         let mut gas_left = constraints.max_gas;
         let mut space_left = constraints.maximum_block_size as usize;
         let mut nb_left = constraints.maximum_txs;
@@ -202,8 +237,15 @@ where
                     }
                 }
 
-                let less_price = stored_transaction.transaction.max_gas_price()
-                    < constraints.minimal_gas_price;
+                let tx = &stored_transaction.transaction;
+                let minimum = match tx.fee_asset() {
+                    None => constraints.minimal_gas_price,
+                    Some(asset) => match constraints.fee_asset_prices.get(&asset) {
+                        Some(price) if price.observed.is_some() => price.gas_price,
+                        _ => continue,
+                    },
+                };
+                let less_price = tx.asset_max_gas_price() < minimum;
 
                 if less_price {
                     continue
@@ -278,7 +320,7 @@ where
         storage_id: Self::StorageIndex,
         store_entry: &StorageData,
     ) {
-        let key = Self::key(store_entry);
+        let key = self.key(store_entry);
         self.executable_transactions_sorted_tip_gas_ratio
             .insert(Reverse(key), storage_id);
     }
@@ -290,7 +332,7 @@ where
     }
 
     fn on_removed_transaction(&mut self, storage_entry: &StorageData) {
-        let key = Self::key(storage_entry);
+        let key = self.key(storage_entry);
         self.on_removed_transaction_inner(key)
     }
 

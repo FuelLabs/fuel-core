@@ -3,6 +3,7 @@ use crate::{
     *,
 };
 use rand::{
+    Rng,
     SeedableRng,
     rngs::StdRng,
 };
@@ -68,7 +69,8 @@ pub fn run_crypto(group: &mut BenchmarkGroup<WallTime>) {
     );
 
     let message = fuel_core_types::fuel_crypto::Message::new(b"foo");
-    let ecr1_secret = p256::ecdsa::SigningKey::random(&mut rand::thread_rng());
+    let ecr1_secret = p256::ecdsa::SigningKey::from_slice(&rng.r#gen::<[u8; 32]>())
+        .expect("Random bytes should be a valid key");
     let ecr1_signature = secp256r1::sign_prehashed(&ecr1_secret, &message)
         .expect("Failed to sign with secp256r1");
 
