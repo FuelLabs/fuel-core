@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased (see .changes folder)]
 
+## [Version 0.49.0]
+
+### Breaking
+- [3366](https://github.com/FuelLabs/fuel-core/pull/3366): STF 36 supports blocks with fees in multiple assets and a trailing Mint for each asset used. Producers opt in with `--enable-fee-assets`. STF 36 also rejects Scripts with more than `max_inputs` distinct initial asset balances, counting the fee asset even when no input carries it. The FuelVM update moves `SignMode::verifying_key` to `k256` 0.14.
+
+### Added
+- [3375](https://github.com/FuelLabs/fuel-core/pull/3375): Document the `fuel-core` release process in `docs/developers/releasing.md` and add the `fuel-core-release` agent skill.
+
+### Changed
+- [3377](https://github.com/FuelLabs/fuel-core/pull/3377): Move CI and Docker image workflows off WarpBuild runners to GitHub-hosted runners and the shared FuelLabs docker-build-push workflow.
+
+### Fixed
+- [3371](https://github.com/FuelLabs/fuel-core/pull/3371): Bound off-chain indexer lag during startup catch-up by holding live import results, limiting importer in-flight blocks to one, and gating readiness and PoA leader lock on off-chain index state.
+- [3380](https://github.com/FuelLabs/fuel-core/pull/3380): Fix the `Docker Images` workflow so new images are mirrored to ECR Public again.
+- [3381](https://github.com/FuelLabs/fuel-core/pull/3381): Build the profiling Docker image with line-tables-only debug info so it fits in the memory of GitHub-hosted runners.
+
 ## [Version 0.48.5]
 
 ### Changed
