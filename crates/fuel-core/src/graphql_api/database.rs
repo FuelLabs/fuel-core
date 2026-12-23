@@ -493,6 +493,20 @@ impl ReadView {
     pub fn message_is_spent(&self, nonce: &Nonce) -> StorageResult<bool> {
         self.off_chain.message_is_spent(nonce)
     }
+
+    /// Persisted history-retention cutoff (the first kept block height), if the
+    /// database was pruned by an image that stores it.
+    pub fn history_retention_cutoff(&self) -> StorageResult<Option<BlockHeight>> {
+        self.off_chain.history_retention_cutoff()
+    }
+
+    /// Block height of a transaction pruned by history retention, if recorded.
+    pub fn pruned_transaction_height(
+        &self,
+        tx_id: &TxId,
+    ) -> StorageResult<Option<BlockHeight>> {
+        self.off_chain.pruned_transaction_height(tx_id)
+    }
 }
 
 #[derive(Clone)]

@@ -156,6 +156,16 @@ pub trait OffChainDatabase: Send + Sync {
     fn message_is_spent(&self, nonce: &Nonce) -> StorageResult<bool>;
 
     fn asset_info(&self, asset_id: &AssetId) -> StorageResult<Option<AssetDetails>>;
+
+    /// Persisted history-retention cutoff (the first kept block height), if the
+    /// database was pruned by an image that stores it.
+    fn history_retention_cutoff(&self) -> StorageResult<Option<BlockHeight>>;
+
+    /// Block height of a transaction pruned by history retention, if recorded.
+    fn pruned_transaction_height(
+        &self,
+        tx_id: &TxId,
+    ) -> StorageResult<Option<BlockHeight>>;
 }
 
 /// The on chain database port expected by GraphQL API service.

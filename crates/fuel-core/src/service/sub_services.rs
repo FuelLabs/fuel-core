@@ -516,6 +516,23 @@ pub fn init_sub_services(
 
     let graphql_block_height_subscription_handle = graphql_worker.shared.clone();
 
+    if let Some(retention) = config.history_retention {
+        let off_chain_view = database.off_chain().latest_view()?;
+        let cutoff =
+            fuel_core_graphql_api::ports::OffChainDatabase::history_retention_cutoff(
+                &off_chain_view,
+            )?;
+        if cutoff.is_none() {
+            tracing::warn!(
+                retention_secs = retention.as_secs(),
+                "--history-retention is set, but this database has no stored retention cutoff \
+                 (never pruned, or pruned by an older image). Missing blocks and transactions \
+                 return null instead of a retention error. Run `fuel-core archive backup \
+                 --history-retention <duration>` once to persist the actual cutoff."
+            );
+        }
+    }
+
     let graphql_config = GraphQLConfig {
         config: config.graphql_config.clone(),
         utxo_validation: config.utxo_validation,

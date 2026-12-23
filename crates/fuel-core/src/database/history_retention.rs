@@ -26,7 +26,12 @@ use crate::{
         },
     },
     fuel_core_graphql_api::storage::{
-        blocks::FuelBlockIdsToHeights,
+        history_retention::{
+            HISTORY_RETENTION_CUTOFF_KEY,
+            HistoryRetentionMetadata,
+            PrunedTransactions,
+            retention_cutoff,
+        },
         old::{
             OldFuelBlockConsensus,
             OldFuelBlocks,
@@ -166,7 +171,9 @@ impl PhaseProgress {
 /// before delete), so a key that was already gone is still counted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HistoryPruneReport {
-    /// Exclusive end of pruned height range: deleted heights are `< prune_before`.
+    /// Actual retention cutoff: the first kept block height, persisted in the
+    /// off-chain DB metadata. Deleted heights are `< prune_before`; the height
+    /// equal to `prune_before` is retained. Never moves backwards across prunes.
     pub prune_before: Option<BlockHeight>,
     pub deleted_transaction_statuses: u64,
     pub deleted_block_id_index: u64,
@@ -200,6 +207,48 @@ pub fn format_retention_duration(retention: Duration) -> String {
 /// Cutoff timestamp: entries with `time < cutoff` are outside the retention window.
 pub fn cutoff_time(now: Tai64, retention: Duration) -> Tai64 {
     Tai64(now.0.saturating_sub(retention.as_secs()))
+}
+
+/// Persisted retention cutoff (the first kept block height) of `off_chain`.
+///
+/// `None` when the database has no stored cutoff: it was never pruned, or it
+/// was pruned by an older image that did not persist the cutoff. Callers must
+/// treat this as "cutoff unknown" and return `null` for missing blocks/txs
+/// instead of a retention error they cannot prove.
+pub fn stored_cutoff(
+    off_chain: &Database<OffChain>,
+) -> StorageResult<Option<BlockHeight>> {
+    retention_cutoff(off_chain)
+}
+
+/// Persists the actual cutoff height in the off-chain DB metadata.
+fn store_cutoff(
+    off_chain: &Database<OffChain>,
+    cutoff: BlockHeight,
+) -> StorageResult<()> {
+    let mut transaction = StorageTransaction::transaction(
+        off_chain.as_ref(),
+        ConflictPolicy::Overwrite,
+        Default::default(),
+    );
+    transaction
+        .storage_as_mut::<HistoryRetentionMetadata>()
+        .insert(HISTORY_RETENTION_CUTOFF_KEY, &cutoff)?;
+    let changes: Changes = transaction.into_changes();
+    off_chain
+        .data
+        .commit_changes(None, StorageChanges::Changes(changes))?;
+    Ok(())
+}
+
+/// Compacts the off-chain owner-tx index column so deleted keys and their
+/// tombstones are dropped from the on-disk SST files. No-op for in-memory DBs.
+fn compact_owner_index(off_chain: &Database<OffChain>) {
+    use crate::fuel_core_graphql_api::storage::Column as OffChainColumn;
+
+    off_chain
+        .data
+        .compact_column(OffChainColumn::TransactionsByOwnerBlockIdx);
 }
 
 /// Latest on-chain block height from stored `FuelBlocks`, if any.
@@ -421,8 +470,18 @@ pub fn prune_history(
     prune_before: BlockHeight,
     cutoff: Tai64,
 ) -> StorageResult<HistoryPruneReport> {
+    // The cutoff never moves backwards: a resumed prune, or a later prune with
+    // a wider `--history-retention`, keeps the highest stored cutoff.
+    let previous_cutoff = stored_cutoff(off_chain)?;
+    let actual_cutoff = previous_cutoff.map_or(prune_before, |previous| {
+        if previous > prune_before {
+            previous
+        } else {
+            prune_before
+        }
+    });
     let mut report = HistoryPruneReport {
-        prune_before: Some(prune_before),
+        prune_before: Some(actual_cutoff),
         ..Default::default()
     };
 
@@ -473,6 +532,12 @@ pub fn prune_history(
         prune_owned_transactions_before(off_chain, prune_before, genesis)?,
     );
 
+    // Drop the deleted owner-index keys/tombstones from the SST files so
+    // `transactionsByOwner` and `archive backup` do not keep paying for them.
+    compact_owner_index(off_chain);
+    // Persist the actual cutoff (first kept height) and report the same value.
+    store_cutoff(off_chain, actual_cutoff)?;
+
     Ok(report)
 }
 
@@ -512,13 +577,7 @@ fn prune_offchain_history_by_cutoff(
         }
         if batch.len() >= DELETE_BATCH_HEIGHTS {
             let before = report.deleted_old_blocks;
-            prune_offchain_height_batch(
-                off_chain,
-                &batch,
-                genesis,
-                prune_before,
-                report,
-            )?;
+            prune_offchain_height_batch(off_chain, &batch, report)?;
             progress.tick(
                 0,
                 report.deleted_old_blocks.saturating_sub(before),
@@ -529,7 +588,7 @@ fn prune_offchain_history_by_cutoff(
     }
     if !batch.is_empty() {
         let before = report.deleted_old_blocks;
-        prune_offchain_height_batch(off_chain, &batch, genesis, prune_before, report)?;
+        prune_offchain_height_batch(off_chain, &batch, report)?;
         progress.tick(0, report.deleted_old_blocks.saturating_sub(before), None);
     }
     progress.finish();
@@ -537,41 +596,52 @@ fn prune_offchain_history_by_cutoff(
     Ok(())
 }
 
-fn transaction_status_time(
-    status: &fuel_core_types::services::transaction_status::TransactionExecutionStatus,
-) -> Option<Tai64> {
-    use fuel_core_types::services::transaction_status::TransactionExecutionStatus;
-    match status {
-        TransactionExecutionStatus::Success { time, .. }
-        | TransactionExecutionStatus::Failed { time, .. }
-        | TransactionExecutionStatus::Submitted { time, .. } => Some(*time),
-        TransactionExecutionStatus::SqueezedOut { .. } => None,
-    }
+/// Outcome of checking one transaction status against the retention window.
+enum PruneTransactionStatus {
+    Keep,
+    /// Outside the window; the transaction's block height is known.
+    Remove {
+        height: BlockHeight,
+    },
+    /// Outside the window but never included in a block (`Submitted`).
+    RemoveWithoutHeight,
 }
 
-fn should_prune_transaction_status(
+fn prune_transaction_status(
     status: &fuel_core_types::services::transaction_status::TransactionExecutionStatus,
     cutoff: Tai64,
     prune_before: BlockHeight,
     genesis: Option<BlockHeight>,
-) -> bool {
+) -> PruneTransactionStatus {
     use fuel_core_types::services::transaction_status::TransactionExecutionStatus;
-    let Some(time) = transaction_status_time(status) else {
-        return false;
+    let time = match status {
+        TransactionExecutionStatus::Success { time, .. }
+        | TransactionExecutionStatus::Failed { time, .. }
+        | TransactionExecutionStatus::Submitted { time, .. } => *time,
+        TransactionExecutionStatus::SqueezedOut { .. } => {
+            return PruneTransactionStatus::Keep;
+        }
     };
     if time >= cutoff {
-        return false;
+        return PruneTransactionStatus::Keep;
     }
     match status {
         TransactionExecutionStatus::Success { block_height, .. }
         | TransactionExecutionStatus::Failed { block_height, .. } => {
-            if genesis.is_some_and(|g| *block_height == g) {
-                return false;
+            if genesis.is_some_and(|g| *block_height == g)
+                || *block_height >= prune_before
+            {
+                PruneTransactionStatus::Keep
+            } else {
+                PruneTransactionStatus::Remove {
+                    height: *block_height,
+                }
             }
-            *block_height < prune_before
         }
-        TransactionExecutionStatus::Submitted { .. } => true,
-        TransactionExecutionStatus::SqueezedOut { .. } => false,
+        TransactionExecutionStatus::Submitted { .. } => {
+            PruneTransactionStatus::RemoveWithoutHeight
+        }
+        TransactionExecutionStatus::SqueezedOut { .. } => PruneTransactionStatus::Keep,
     }
 }
 
@@ -586,7 +656,8 @@ fn prune_stale_transaction_statuses(
 ) -> StorageResult<()> {
     let off_chain: &Database<OffChain> = off_chain;
     let mut progress = PhaseProgress::start("sweep_transaction_statuses", None);
-    let mut batch: Vec<Bytes32> = Vec::with_capacity(DELETE_BATCH_KEYS);
+    let mut batch: Vec<(Bytes32, Option<BlockHeight>)> =
+        Vec::with_capacity(DELETE_BATCH_KEYS);
 
     // Stream the scan and delete in batches; the table is keyed by tx id, so this
     // is a full scan that cannot be bounded by height.
@@ -594,8 +665,12 @@ fn prune_stale_transaction_statuses(
     {
         let (tx_id, status) = result?;
         progress.tick(1, 0, None);
-        if should_prune_transaction_status(&status, cutoff, prune_before, genesis) {
-            batch.push(tx_id);
+        match prune_transaction_status(&status, cutoff, prune_before, genesis) {
+            PruneTransactionStatus::Keep => {}
+            PruneTransactionStatus::Remove { height } => {
+                batch.push((tx_id, Some(height)));
+            }
+            PruneTransactionStatus::RemoveWithoutHeight => batch.push((tx_id, None)),
         }
         if batch.len() >= DELETE_BATCH_KEYS {
             let before = report.deleted_transaction_statuses;
@@ -623,7 +698,7 @@ fn prune_stale_transaction_statuses(
 
 fn delete_transaction_statuses(
     off_chain: &Database<OffChain>,
-    tx_ids: &[Bytes32],
+    entries: &[(Bytes32, Option<BlockHeight>)],
     report: &mut HistoryPruneReport,
 ) -> StorageResult<()> {
     let mut transaction = StorageTransaction::transaction(
@@ -631,12 +706,18 @@ fn delete_transaction_statuses(
         ConflictPolicy::Overwrite,
         Default::default(),
     );
-    for tx_id in tx_ids {
+    for (tx_id, height) in entries {
         transaction
             .storage_as_mut::<TransactionStatuses>()
             .remove(tx_id)?;
         report.deleted_transaction_statuses =
             report.deleted_transaction_statuses.saturating_add(1);
+        if let Some(height) = height {
+            // Remember tx id -> height so GraphQL tells pruned from unknown.
+            transaction
+                .storage_as_mut::<PrunedTransactions>()
+                .insert(tx_id, height)?;
+        }
     }
     off_chain
         .data
@@ -647,8 +728,6 @@ fn delete_transaction_statuses(
 fn prune_offchain_height_batch(
     off_chain: &Database<OffChain>,
     heights: &[BlockHeight],
-    genesis: Option<BlockHeight>,
-    prune_before: BlockHeight,
     report: &mut HistoryPruneReport,
 ) -> StorageResult<()> {
     let mut block_snapshots = Vec::with_capacity(heights.len());
@@ -668,12 +747,6 @@ fn prune_offchain_height_batch(
     // Blind deletes: `take` would read every key first, and those random reads
     // dominate wall time on network volumes. Counters count delete operations.
     for (height, block) in &block_snapshots {
-        let block_id = block.id();
-        // GraphQL also writes OldFuelBlocks for live heights. Keep id→height for
-        // boot-preserved onchain headers so block(id:) still resolves.
-        let keep_block_id_index = genesis
-            .is_some_and(|g| preserves_onchain_block_for_boot(*height, g, prune_before));
-
         for tx_id in block.transactions() {
             transaction
                 .storage_as_mut::<TransactionStatuses>()
@@ -685,16 +758,13 @@ fn prune_offchain_height_batch(
                 .remove(tx_id)?;
             report.deleted_old_transactions =
                 report.deleted_old_transactions.saturating_add(1);
-        }
-
-        if !keep_block_id_index {
             transaction
-                .storage_as_mut::<FuelBlockIdsToHeights>()
-                .remove(&block_id)?;
-            report.deleted_block_id_index =
-                report.deleted_block_id_index.saturating_add(1);
+                .storage_as_mut::<PrunedTransactions>()
+                .insert(tx_id, height)?;
         }
 
+        // Keep `FuelBlockIdsToHeights` so a pruned block id still resolves to
+        // its height (and then gets the named retention error).
         transaction
             .storage_as_mut::<OldFuelBlocks>()
             .remove(height)?;
@@ -743,7 +813,6 @@ fn prune_height_batch(
             let preserve_block_for_boot = genesis.is_some_and(|g| {
                 preserves_onchain_block_for_boot(*height, g, prune_before)
             });
-            let block_id = block.id();
 
             if !is_genesis {
                 for tx_id in block.transactions() {
@@ -757,14 +826,10 @@ fn prune_height_batch(
                         .remove(tx_id)?;
                     report.deleted_old_transactions =
                         report.deleted_old_transactions.saturating_add(1);
-                }
-
-                if !preserve_block_for_boot {
+                    // Remember tx id -> height so GraphQL tells pruned from unknown.
                     transaction
-                        .storage_as_mut::<FuelBlockIdsToHeights>()
-                        .remove(&block_id)?;
-                    report.deleted_block_id_index =
-                        report.deleted_block_id_index.saturating_add(1);
+                        .storage_as_mut::<PrunedTransactions>()
+                        .insert(tx_id, height)?;
                 }
             }
 
@@ -934,6 +999,7 @@ pub fn retention_block_error_message(retention: Duration) -> String {
 #[allow(non_snake_case)]
 mod tests {
     use super::*;
+    use crate::fuel_core_graphql_api::storage::blocks::FuelBlockIdsToHeights;
     use fuel_core_storage::{
         StorageAsMut,
         StorageAsRef,
@@ -1312,5 +1378,121 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    fn seed_three_blocks(
+        on_chain: &mut Database<OnChain>,
+    ) -> (Bytes32, Bytes32, Bytes32) {
+        let t0 = Tai64::UNIX_EPOCH;
+        let t_old = Tai64(t0.0.saturating_add(1));
+        let t_keep = Tai64(t0.0.saturating_add(10_000));
+        let tx_genesis = Bytes32::from([9; 32]);
+        let tx_pruned = Bytes32::from([7; 32]);
+        let tx_keep = Bytes32::from([8; 32]);
+
+        for (height, time, tx) in [
+            (0u32, t_old, tx_genesis),
+            (1u32, t_old, tx_pruned),
+            (2u32, t_keep, tx_keep),
+        ] {
+            let block = block_at(height, time, vec![tx]);
+            let mut txn = on_chain.write_transaction();
+            txn.storage_as_mut::<FuelBlocks>()
+                .insert(&height.into(), &block)
+                .unwrap();
+            txn.storage_as_mut::<Transactions>()
+                .insert(&tx, &Default::default())
+                .unwrap();
+            txn.commit().unwrap();
+        }
+
+        (tx_genesis, tx_pruned, tx_keep)
+    }
+
+    #[test]
+    fn prune_history__stores_actual_cutoff_and_tx_markers() {
+        let mut on_chain = Database::<OnChain>::in_memory();
+        let mut off_chain = Database::<OffChain>::in_memory();
+        let (tx_genesis, tx_pruned, tx_keep) = seed_three_blocks(&mut on_chain);
+
+        let cutoff = Tai64(Tai64::UNIX_EPOCH.0.saturating_add(500));
+        let prune_before = resolve_prune_before(&on_chain, &off_chain, cutoff)
+            .unwrap()
+            .expect("expected heights to prune");
+        assert_eq!(prune_before, 2u32.into());
+
+        let report =
+            prune_history(&mut on_chain, &mut off_chain, prune_before, cutoff).unwrap();
+
+        // Report value equals the persisted cutoff, which equals the first kept height.
+        assert_eq!(report.prune_before, Some(2u32.into()));
+        assert_eq!(stored_cutoff(&off_chain).unwrap(), Some(2u32.into()));
+
+        // Below the cutoff: tx body removed, marker records its original height.
+        assert!(
+            on_chain
+                .storage::<Transactions>()
+                .get(&tx_pruned)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            off_chain
+                .storage::<PrunedTransactions>()
+                .get(&tx_pruned)
+                .unwrap()
+                .map(|height| *height),
+            Some(1u32.into())
+        );
+
+        // The cutoff height itself and genesis are kept and are not marked pruned.
+        assert!(
+            on_chain
+                .storage::<Transactions>()
+                .get(&tx_keep)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            on_chain
+                .storage::<Transactions>()
+                .get(&tx_genesis)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            off_chain
+                .storage::<PrunedTransactions>()
+                .get(&tx_keep)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            off_chain
+                .storage::<PrunedTransactions>()
+                .get(&tx_genesis)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn prune_history__stored_cutoff_never_moves_backwards() {
+        let mut on_chain = Database::<OnChain>::in_memory();
+        let mut off_chain = Database::<OffChain>::in_memory();
+        let _ = seed_three_blocks(&mut on_chain);
+
+        let cutoff = Tai64(Tai64::UNIX_EPOCH.0.saturating_add(500));
+        let first =
+            prune_history(&mut on_chain, &mut off_chain, 2u32.into(), cutoff).unwrap();
+        assert_eq!(first.prune_before, Some(2u32.into()));
+        assert_eq!(stored_cutoff(&off_chain).unwrap(), Some(2u32.into()));
+
+        // A later prune with a lower bound (e.g. wider retention) must not
+        // report or persist a cutoff below the already pruned heights.
+        let second =
+            prune_history(&mut on_chain, &mut off_chain, 1u32.into(), cutoff).unwrap();
+        assert_eq!(second.prune_before, Some(2u32.into()));
+        assert_eq!(stored_cutoff(&off_chain).unwrap(), Some(2u32.into()));
     }
 }

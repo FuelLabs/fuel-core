@@ -36,6 +36,10 @@ use crate::{
                 TotalBalanceAmount,
             },
             coins::CoinsToSpendIndex,
+            history_retention::{
+                pruned_transaction_height,
+                retention_cutoff,
+            },
             old::{
                 OldFuelBlockConsensus,
                 OldFuelBlocks,
@@ -86,6 +90,24 @@ use fuel_core_types::{
 };
 use std::iter;
 
+/// Forward owner-index iteration starts at the stored retention cutoff when no
+/// (or an older) cursor is given, so `transactionsByOwner(first: N)` skips the
+/// keys deleted by the prune instead of stepping over their tombstones.
+fn clamp_owner_start_to_cutoff(
+    start: Option<TxPointer>,
+    cutoff: Option<BlockHeight>,
+    direction: IterDirection,
+) -> Option<TxPointer> {
+    let cutoff = cutoff?;
+    if direction != IterDirection::Forward {
+        return start;
+    }
+    match start {
+        Some(start) if start.block_height() >= cutoff => Some(start),
+        _ => Some(TxPointer::new(cutoff, 0)),
+    }
+}
+
 impl OffChainDatabase for OffChainIterableKeyValueView {
     fn block_height(&self, id: &BlockId) -> StorageResult<BlockHeight> {
         self.get_block_height(id)
@@ -127,6 +149,11 @@ impl OffChainDatabase for OffChainIterableKeyValueView {
         start: Option<TxPointer>,
         direction: IterDirection,
     ) -> BoxedIter<'_, StorageResult<(TxPointer, TxId)>> {
+        let cutoff = match retention_cutoff(self) {
+            Ok(cutoff) => cutoff,
+            Err(err) => return iter::once(Err(err)).into_boxed(),
+        };
+        let start = clamp_owner_start_to_cutoff(start, cutoff, direction);
         let start = start.map(|tx_pointer| OwnedTransactionIndexCursor {
             block_height: tx_pointer.block_height(),
             tx_idx: tx_pointer.tx_index(),
@@ -192,6 +219,17 @@ impl OffChainDatabase for OffChainIterableKeyValueView {
 
     fn message_is_spent(&self, nonce: &Nonce) -> StorageResult<bool> {
         self.message_is_spent(nonce)
+    }
+
+    fn history_retention_cutoff(&self) -> StorageResult<Option<BlockHeight>> {
+        retention_cutoff(self)
+    }
+
+    fn pruned_transaction_height(
+        &self,
+        tx_id: &TxId,
+    ) -> StorageResult<Option<BlockHeight>> {
+        pruned_transaction_height(self, tx_id)
     }
 
     fn asset_info(&self, asset_id: &AssetId) -> StorageResult<Option<AssetDetails>> {

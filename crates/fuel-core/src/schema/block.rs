@@ -144,12 +144,14 @@ impl Block {
         ctx: &Context<'_>,
     ) -> async_graphql::Result<Vec<Transaction>> {
         let query = ctx.read_view()?;
+        let block_height = *self.0.header().height();
+        let tx_query = query.as_ref().clone();
         let tx_ids = futures::stream::iter(self.0.transactions().iter().copied());
 
         let result = tx_ids
             .chunks(query.batch_size)
             .filter_map(move |tx_ids: Vec<TxId>| {
-                let async_query = query.as_ref().clone();
+                let async_query = tx_query.clone();
                 async move {
                     let txs = async_query.transactions(tx_ids.clone()).await;
                     let txs = txs
@@ -162,9 +164,26 @@ impl Block {
             })
             .flatten()
             .try_collect()
-            .await?;
+            .await;
 
-        Ok(result)
+        match result {
+            Ok(txs) => Ok(txs),
+            // A block below the retention cutoff still has its header, but its
+            // transaction bodies were pruned: return the named retention error
+            // instead of the raw storage `not found in table Transactions` error.
+            Err(err) if err.is_not_found() => {
+                let config = ctx.data_unchecked::<GraphQLConfig>();
+                let cutoff = query.history_retention_cutoff()?;
+                if let Some(retention) =
+                    graphql_api::retention_below_cutoff(config, cutoff, block_height)
+                {
+                    Err(graphql_api::history_retention_transaction_error(retention))
+                } else {
+                    Err(err.into())
+                }
+            }
+            Err(err) => Err(err.into()),
+        }
     }
 }
 
@@ -278,30 +297,39 @@ impl BlockQuery {
         #[graphql(desc = "Height of the block")] height: Option<U32>,
     ) -> async_graphql::Result<Option<Block>> {
         let query = ctx.read_view()?;
+        let config = ctx.data_unchecked::<GraphQLConfig>();
         let height = match (id, height) {
             (Some(_), Some(_)) => {
                 return Err(async_graphql::Error::new(
                     "Can't provide both an id and a height",
                 ))
             }
-            (Some(id), None) => query.block_height(&id.0.into()),
+            (Some(id), None) => match query.block_height(&id.0.into()) {
+                Ok(height) => height,
+                // Unknown block ID returns `null`, not a retention error.
+                Err(err) if err.is_not_found() => return Ok(None),
+                Err(err) => return Err(err.into()),
+            },
             (None, Some(height)) => {
                 let height: u32 = height.into();
-                Ok(height.into())
+                height.into()
             }
             (None, None) => {
                 return Err(async_graphql::Error::new("Missing either id or height"))
             }
         };
 
-        match height.and_then(|height| query.block(&height)) {
+        match query.block(&height) {
             Ok(block) => Ok(Some(block.into())),
             Err(err) if err.is_not_found() => {
-                let config = ctx.data_unchecked::<crate::fuel_core_graphql_api::Config>();
-                if let Some(retention) = config.history_retention {
-                    Err(crate::fuel_core_graphql_api::history_retention_block_error(
-                        retention,
-                    ))
+                // Only a height strictly below the stored cutoff is a pruned
+                // block. Heights above the tip, unknown blocks, and databases
+                // without a stored cutoff return `null` like a live node.
+                let cutoff = query.history_retention_cutoff()?;
+                if let Some(retention) =
+                    graphql_api::retention_below_cutoff(config, cutoff, height)
+                {
+                    Err(graphql_api::history_retention_block_error(retention))
                 } else {
                     Ok(None)
                 }

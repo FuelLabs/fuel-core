@@ -416,8 +416,18 @@ impl CombinedDatabase {
         let Some(prune_before) =
             resolve_prune_before(&self.on_chain, &self.off_chain, cutoff)?
         else {
-            tracing::info!("History prune: nothing older than the retention window");
-            return Ok(Default::default());
+            // Nothing new to delete; still report the persisted actual cutoff
+            // (first kept height) so logs match the DB metadata.
+            let stored =
+                crate::database::history_retention::stored_cutoff(&self.off_chain)?;
+            tracing::info!(
+                ?stored,
+                "History prune: nothing older than the retention window"
+            );
+            return Ok(crate::database::history_retention::HistoryPruneReport {
+                prune_before: stored,
+                ..Default::default()
+            });
         };
         tracing::info!(
             ?prune_before,

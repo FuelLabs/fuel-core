@@ -41,6 +41,7 @@ pub mod balances;
 pub mod blocks;
 pub mod coins;
 pub mod contracts;
+pub mod history_retention;
 pub mod messages;
 pub mod old;
 pub mod statistic;
@@ -103,6 +104,10 @@ pub enum Column {
     AssetsInfo = 25,
     /// Index of the coins that are available to spend.
     CoinsToSpend = 26,
+    /// See [`HistoryRetentionMetadata`](history_retention::HistoryRetentionMetadata)
+    HistoryRetentionMetadata = 27,
+    /// See [`PrunedTransactions`](history_retention::PrunedTransactions)
+    PrunedTransactions = 28,
 }
 
 impl Column {
