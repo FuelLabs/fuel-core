@@ -508,6 +508,7 @@ pub fn init_sub_services(
         off_chain_database: database.off_chain().clone(),
         continue_on_error: config.continue_on_error,
         block_subscriptions_queue: config.graphql_config.block_subscriptions_queue,
+        parallel_blocks: config.graphql_config.off_chain_catch_up_parallel_blocks,
         consensus_parameters: &chain_config.consensus_parameters,
         off_chain_indexer_ready,
     };

@@ -4828,6 +4828,7 @@ dependencies = [
  "aws-sdk-s3",
  "axum 0.8.8",
  "clap",
+ "enum-iterator",
  "flate2",
  "fuel-core",
  "fuel-core-benches",

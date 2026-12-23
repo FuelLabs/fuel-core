@@ -233,6 +233,7 @@ impl Config {
                 number_of_threads: 0,
                 database_batch_size: 100,
                 block_subscriptions_queue: 1000,
+                off_chain_catch_up_parallel_blocks: std::num::NonZeroUsize::MIN,
                 max_queries_depth: 16,
                 max_queries_complexity: 80000,
                 max_queries_recursive_depth: 16,
