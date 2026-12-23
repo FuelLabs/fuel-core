@@ -1,6 +1,6 @@
 [package]
 name = "fuel-core-upgradable-executor"
-version = "0.48.5+feeassets"
+version = { workspace = true }
 authors = { workspace = true }
 edition = { workspace = true }
 homepage = { workspace = true }

@@ -4795,17 +4795,17 @@ dependencies = [
  "async-graphql 7.0.15",
  "clap",
  "cynic 3.12.0",
- "fuel-core 0.48.5",
+ "fuel-core 0.49.0",
  "fuel-core-bin 0.26.0",
- "fuel-core-bin 0.48.5",
+ "fuel-core-bin 0.49.0",
  "fuel-core-client 0.26.0",
  "fuel-core-client 0.44.0",
- "fuel-core-client 0.48.5",
+ "fuel-core-client 0.49.0",
  "fuel-core-services 0.26.0",
  "fuel-core-trace",
  "fuel-core-types 0.44.0",
- "fuel-core-types 0.48.5",
- "fuel-core-upgradable-executor 0.48.5+feeassets",
+ "fuel-core-types 0.49.0",
+ "fuel-core-upgradable-executor 0.49.0",
  "fuel-crypto 0.63.0",
  "fuel-tx 0.63.0",
  "hex",
@@ -4967,7 +4967,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-graphql 7.0.15",
@@ -4977,27 +4977,27 @@ dependencies = [
  "clap",
  "derive_more 2.1.1",
  "enum-iterator 2.3.0",
- "fuel-core-chain-config 0.48.5",
+ "fuel-core-chain-config 0.49.0",
  "fuel-core-compression-service",
- "fuel-core-consensus-module 0.48.5",
- "fuel-core-database 0.48.5",
- "fuel-core-executor 0.48.5",
+ "fuel-core-consensus-module 0.49.0",
+ "fuel-core-database 0.49.0",
+ "fuel-core-executor 0.49.0",
  "fuel-core-gas-price-service",
- "fuel-core-importer 0.48.5",
- "fuel-core-metrics 0.48.5",
- "fuel-core-p2p 0.48.5",
- "fuel-core-poa 0.48.5",
- "fuel-core-producer 0.48.5",
- "fuel-core-relayer 0.48.5",
- "fuel-core-services 0.48.5",
+ "fuel-core-importer 0.49.0",
+ "fuel-core-metrics 0.49.0",
+ "fuel-core-p2p 0.49.0",
+ "fuel-core-poa 0.49.0",
+ "fuel-core-producer 0.49.0",
+ "fuel-core-relayer 0.49.0",
+ "fuel-core-services 0.49.0",
  "fuel-core-shared-sequencer",
- "fuel-core-storage 0.48.5",
- "fuel-core-sync 0.48.5",
+ "fuel-core-storage 0.49.0",
+ "fuel-core-sync 0.49.0",
  "fuel-core-syscall",
  "fuel-core-tx-status-manager",
- "fuel-core-txpool 0.48.5",
- "fuel-core-types 0.48.5",
- "fuel-core-upgradable-executor 0.48.5+feeassets",
+ "fuel-core-txpool 0.49.0",
+ "fuel-core-types 0.49.0",
+ "fuel-core-upgradable-executor 0.49.0",
  "futures",
  "hex",
  "hyper 1.11.0",
@@ -5059,18 +5059,18 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-bin"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "clap",
  "const_format",
  "dirs",
- "fuel-core 0.48.5",
+ "fuel-core 0.49.0",
  "fuel-core-block-aggregator-api",
- "fuel-core-chain-config 0.48.5",
- "fuel-core-metrics 0.48.5",
- "fuel-core-poa 0.48.5",
- "fuel-core-types 0.48.5",
+ "fuel-core-chain-config 0.49.0",
+ "fuel-core-metrics 0.49.0",
+ "fuel-core-poa 0.49.0",
+ "fuel-core-types 0.49.0",
  "hex",
  "humantime",
  "pyroscope",
@@ -5084,7 +5084,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-block-aggregator-api"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5093,9 +5093,9 @@ dependencies = [
  "enum-iterator 2.3.0",
  "flate2",
  "fuel-core-protobuf",
- "fuel-core-services 0.48.5",
- "fuel-core-storage 0.48.5",
- "fuel-core-types 0.48.5",
+ "fuel-core-services 0.49.0",
+ "fuel-core-storage 0.49.0",
+ "fuel-core-types 0.49.0",
  "futures",
  "itertools 0.14.0",
  "num_enum",
@@ -5133,13 +5133,13 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-chain-config"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "bech32",
  "educe",
- "fuel-core-storage 0.48.5",
- "fuel-core-types 0.48.5",
+ "fuel-core-storage 0.49.0",
+ "fuel-core-types 0.49.0",
  "itertools 0.14.0",
  "parquet 58.4.0",
  "postcard",
@@ -5201,7 +5201,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-client"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5209,7 +5209,7 @@ dependencies = [
  "cynic 3.12.0",
  "derive_more 2.1.1",
  "eventsource-client 0.17.5",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "futures",
  "hex",
  "itertools 0.14.0",
@@ -5226,11 +5226,11 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-compression"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "enum_dispatch",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "paste",
  "serde",
  "strum 0.28.0",
@@ -5239,16 +5239,16 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-compression-service"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
  "enum-iterator 2.3.0",
  "fuel-core-compression",
- "fuel-core-metrics 0.48.5",
- "fuel-core-services 0.48.5",
- "fuel-core-storage 0.48.5",
- "fuel-core-types 0.48.5",
+ "fuel-core-metrics 0.49.0",
+ "fuel-core-services 0.49.0",
+ "fuel-core-storage 0.49.0",
+ "fuel-core-types 0.49.0",
  "futures",
  "paste",
  "serde",
@@ -5274,13 +5274,13 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-consensus-module"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
- "fuel-core-chain-config 0.48.5",
- "fuel-core-poa 0.48.5",
- "fuel-core-storage 0.48.5",
- "fuel-core-types 0.48.5",
+ "fuel-core-chain-config 0.49.0",
+ "fuel-core-poa 0.49.0",
+ "fuel-core-storage 0.49.0",
+ "fuel-core-types 0.49.0",
 ]
 
 [[package]]
@@ -5297,12 +5297,12 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-database"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "derive_more 2.1.1",
- "fuel-core-storage 0.48.5",
- "fuel-core-types 0.48.5",
+ "fuel-core-storage 0.49.0",
+ "fuel-core-types 0.49.0",
 ]
 
 [[package]]
@@ -5322,12 +5322,12 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-executor"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
- "fuel-core-storage 0.48.5",
+ "fuel-core-storage 0.49.0",
  "fuel-core-syscall",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "parking_lot",
  "serde",
  "sha2 0.10.9",
@@ -5336,15 +5336,15 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-gas-price-service"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
  "enum-iterator 2.3.0",
- "fuel-core-metrics 0.48.5",
- "fuel-core-services 0.48.5",
- "fuel-core-storage 0.48.5",
- "fuel-core-types 0.48.5",
+ "fuel-core-metrics 0.49.0",
+ "fuel-core-services 0.49.0",
+ "fuel-core-storage 0.49.0",
+ "fuel-core-types 0.49.0",
  "fuel-gas-price-algorithm",
  "futures",
  "num_enum",
@@ -5379,13 +5379,13 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-importer"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "derive_more 2.1.1",
- "fuel-core-metrics 0.48.5",
- "fuel-core-storage 0.48.5",
- "fuel-core-types 0.48.5",
+ "fuel-core-metrics 0.49.0",
+ "fuel-core-storage 0.49.0",
+ "fuel-core-types 0.49.0",
  "mockall",
  "rayon",
  "tokio",
@@ -5408,7 +5408,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-metrics"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "once_cell",
  "parking_lot",
@@ -5454,15 +5454,15 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-p2p"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "fuel-core-chain-config 0.48.5",
- "fuel-core-metrics 0.48.5",
- "fuel-core-services 0.48.5",
- "fuel-core-storage 0.48.5",
- "fuel-core-types 0.48.5",
+ "fuel-core-chain-config 0.49.0",
+ "fuel-core-metrics 0.49.0",
+ "fuel-core-services 0.49.0",
+ "fuel-core-storage 0.49.0",
+ "fuel-core-types 0.49.0",
  "futures",
  "hex",
  "hickory-resolver 0.26.1",
@@ -5502,14 +5502,14 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-poa"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "fuel-core-chain-config 0.48.5",
- "fuel-core-services 0.48.5",
- "fuel-core-storage 0.48.5",
- "fuel-core-types 0.48.5",
+ "fuel-core-chain-config 0.49.0",
+ "fuel-core-services 0.49.0",
+ "fuel-core-storage 0.49.0",
+ "fuel-core-types 0.49.0",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
@@ -5536,13 +5536,13 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-producer"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
  "derive_more 2.1.1",
- "fuel-core-storage 0.48.5",
- "fuel-core-types 0.48.5",
+ "fuel-core-storage 0.49.0",
+ "fuel-core-types 0.49.0",
  "tokio",
  "tokio-rayon",
  "tracing",
@@ -5562,7 +5562,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-provider"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "alloy-json-rpc",
  "alloy-provider",
@@ -5605,7 +5605,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-relayer"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "alloy-primitives",
  "alloy-provider",
@@ -5615,9 +5615,9 @@ dependencies = [
  "async-trait",
  "enum-iterator 2.3.0",
  "fuel-core-provider",
- "fuel-core-services 0.48.5",
- "fuel-core-storage 0.48.5",
- "fuel-core-types 0.48.5",
+ "fuel-core-services 0.49.0",
+ "fuel-core-storage 0.49.0",
+ "fuel-core-types 0.49.0",
  "futures",
  "once_cell",
  "strum 0.28.0",
@@ -5644,11 +5644,11 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-services"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "fuel-core-metrics 0.48.5",
+ "fuel-core-metrics 0.49.0",
  "futures",
  "parking_lot",
  "pin-project-lite",
@@ -5659,15 +5659,15 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-shared-sequencer"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
  "cosmos-sdk-proto",
  "cosmrs",
- "fuel-core-services 0.48.5",
- "fuel-core-types 0.48.5",
+ "fuel-core-services 0.49.0",
+ "fuel-core-types 0.49.0",
  "futures",
  "postcard",
  "prost 0.12.6",
@@ -5703,12 +5703,12 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-storage"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "derive_more 2.1.1",
  "enum-iterator 2.3.0",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "fuel-vm 0.67.0",
  "impl-tools",
  "itertools 0.14.0",
@@ -5741,12 +5741,12 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-sync"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "fuel-core-services 0.48.5",
- "fuel-core-types 0.48.5",
+ "fuel-core-services 0.49.0",
+ "fuel-core-types 0.49.0",
  "futures",
  "rand 0.8.8",
  "tokio",
@@ -5756,16 +5756,16 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-syscall"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "parking_lot",
  "tracing",
 ]
 
 [[package]]
 name = "fuel-core-trace"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "ctor",
  "fork",
@@ -5781,13 +5781,13 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-tx-status-manager"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "fuel-core-metrics 0.48.5",
- "fuel-core-services 0.48.5",
- "fuel-core-types 0.48.5",
+ "fuel-core-metrics 0.49.0",
+ "fuel-core-services 0.49.0",
+ "fuel-core-types 0.49.0",
  "futures",
  "parking_lot",
  "postcard",
@@ -5818,16 +5818,16 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-txpool"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
  "derive_more 2.1.1",
- "fuel-core-metrics 0.48.5",
- "fuel-core-services 0.48.5",
- "fuel-core-storage 0.48.5",
+ "fuel-core-metrics 0.49.0",
+ "fuel-core-services 0.49.0",
+ "fuel-core-storage 0.49.0",
  "fuel-core-syscall",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "futures",
  "lru 0.16.4",
  "num-rational",
@@ -5894,7 +5894,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-types"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "bs58",
@@ -5932,14 +5932,14 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-upgradable-executor"
-version = "0.48.5+feeassets"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "derive_more 2.1.1",
- "fuel-core-executor 0.48.5",
- "fuel-core-storage 0.48.5",
- "fuel-core-types 0.48.5",
- "fuel-core-wasm-executor 0.48.5",
+ "fuel-core-executor 0.49.0",
+ "fuel-core-storage 0.49.0",
+ "fuel-core-types 0.49.0",
+ "fuel-core-wasm-executor 0.49.0",
  "futures",
  "parking_lot",
  "postcard",
@@ -5963,13 +5963,13 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-wasm-executor"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
- "fuel-core-executor 0.48.5",
- "fuel-core-storage 0.48.5",
+ "fuel-core-executor 0.49.0",
+ "fuel-core-storage 0.49.0",
  "fuel-core-types 0.35.0",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "futures",
  "postcard",
  "serde",
@@ -6140,7 +6140,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-gas-price-algorithm"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "serde",
  "thiserror 2.0.20",

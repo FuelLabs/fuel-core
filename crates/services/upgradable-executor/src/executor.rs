@@ -281,7 +281,7 @@ impl<S, R> Executor<S, R> {
         // upgrade.
         ("0-48-4", 34),
         ("0-48-5", 35),
-        ("0-48-5+feeassets", LATEST_STATE_TRANSITION_VERSION),
+        ("0-49-0", LATEST_STATE_TRANSITION_VERSION),
     ];
 
     pub fn new(

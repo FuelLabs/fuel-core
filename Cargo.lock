@@ -4221,7 +4221,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "assert_matches",
@@ -4256,7 +4256,7 @@ dependencies = [
  "fuel-core-trace",
  "fuel-core-tx-status-manager",
  "fuel-core-txpool",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "fuel-core-upgradable-executor",
  "futures",
  "hex",
@@ -4318,7 +4318,7 @@ dependencies = [
  "fuel-core-storage",
  "fuel-core-sync",
  "fuel-core-trace",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "futures",
  "hashbrown 0.14.5",
  "hex",
@@ -4342,11 +4342,11 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-bft"
-version = "0.48.5"
+version = "0.49.0"
 
 [[package]]
 name = "fuel-core-bin"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "aws-config",
@@ -4362,7 +4362,7 @@ dependencies = [
  "fuel-core-poa",
  "fuel-core-shared-sequencer",
  "fuel-core-storage",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "hex",
  "humantime",
  "itertools 0.14.0",
@@ -4387,7 +4387,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-block-aggregator-api"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4398,7 +4398,7 @@ dependencies = [
  "fuel-core-protobuf",
  "fuel-core-services",
  "fuel-core-storage",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "futures",
  "itertools 0.14.0",
  "mockall",
@@ -4418,7 +4418,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-chain-config"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "bech32",
@@ -4426,7 +4426,7 @@ dependencies = [
  "educe",
  "fuel-core-chain-config",
  "fuel-core-storage",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "insta",
  "itertools 0.14.0",
  "parquet",
@@ -4444,7 +4444,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-chaos-test"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4452,7 +4452,7 @@ dependencies = [
  "fuel-core-chain-config",
  "fuel-core-poa",
  "fuel-core-storage",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "futures",
  "humantime",
  "rand 0.8.6",
@@ -4466,7 +4466,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-client"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "aws-config",
@@ -4478,7 +4478,7 @@ dependencies = [
  "eventsource-client",
  "flate2",
  "fuel-core-block-aggregator-api",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "futures",
  "hex",
  "insta",
@@ -4500,23 +4500,23 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-client-bin"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "clap",
  "fuel-core-client",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "serde_json",
  "tokio",
 ]
 
 [[package]]
 name = "fuel-core-compression"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "enum_dispatch",
  "fuel-core-compression",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "paste",
  "postcard",
  "proptest",
@@ -4529,7 +4529,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-compression-service"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4540,7 +4540,7 @@ dependencies = [
  "fuel-core-metrics",
  "fuel-core-services",
  "fuel-core-storage",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "futures",
  "paste",
  "rand 0.8.6",
@@ -4555,30 +4555,30 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-consensus-module"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "fuel-core-chain-config",
  "fuel-core-poa",
  "fuel-core-storage",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "test-case",
 ]
 
 [[package]]
 name = "fuel-core-database"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "derive_more 2.1.1",
  "fuel-core-storage",
  "fuel-core-trace",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
 ]
 
 [[package]]
 name = "fuel-core-e2e-client"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -4586,7 +4586,7 @@ dependencies = [
  "fuel-core-chain-config",
  "fuel-core-client",
  "fuel-core-trace",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "futures",
  "hex",
  "humantime-serde",
@@ -4604,13 +4604,13 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-executor"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "fuel-core-storage",
  "fuel-core-syscall",
  "fuel-core-trace",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "parking_lot",
  "serde",
  "sha2 0.10.9",
@@ -4619,7 +4619,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-gas-price-service"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4627,7 +4627,7 @@ dependencies = [
  "fuel-core-metrics",
  "fuel-core-services",
  "fuel-core-storage",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "fuel-gas-price-algorithm",
  "futures",
  "mockito",
@@ -4647,14 +4647,14 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-importer"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "derive_more 2.1.1",
  "fuel-core-metrics",
  "fuel-core-storage",
  "fuel-core-trace",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "mockall",
  "rayon",
  "test-case",
@@ -4664,18 +4664,18 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-keygen"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "clap",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "libp2p-identity",
  "serde",
 ]
 
 [[package]]
 name = "fuel-core-keygen-bin"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "atty",
@@ -4688,7 +4688,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-metrics"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "once_cell",
  "parking_lot",
@@ -4703,7 +4703,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-p2p"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4712,7 +4712,7 @@ dependencies = [
  "fuel-core-services",
  "fuel-core-storage",
  "fuel-core-trace",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "futures",
  "hex",
  "hickory-resolver 0.26.1",
@@ -4737,12 +4737,12 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-parallel-executor"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "fuel-core-executor",
  "fuel-core-storage",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "fuel-core-upgradable-executor",
  "futures",
  "rand 0.8.6",
@@ -4751,7 +4751,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-poa"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4759,7 +4759,7 @@ dependencies = [
  "fuel-core-services",
  "fuel-core-storage",
  "fuel-core-trace",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "mockall",
  "rand 0.8.6",
  "serde",
@@ -4773,7 +4773,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-producer"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4781,7 +4781,7 @@ dependencies = [
  "fuel-core-producer",
  "fuel-core-storage",
  "fuel-core-trace",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "mockall",
  "proptest",
  "rand 0.8.6",
@@ -4804,7 +4804,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-provider"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "alloy-consensus",
  "alloy-json-rpc",
@@ -4827,7 +4827,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-relayer"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "alloy-primitives",
  "alloy-provider",
@@ -4840,7 +4840,7 @@ dependencies = [
  "fuel-core-services",
  "fuel-core-storage",
  "fuel-core-trace",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "futures",
  "mockall",
  "once_cell",
@@ -4854,7 +4854,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-services"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4870,7 +4870,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-shared-sequencer"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4878,7 +4878,7 @@ dependencies = [
  "cosmos-sdk-proto",
  "cosmrs",
  "fuel-core-services",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "futures",
  "mockito",
  "postcard",
@@ -4893,13 +4893,13 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-storage"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "derive_more 2.1.1",
  "enum-iterator",
  "fuel-core-storage",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "fuel-vm 0.67.0",
  "impl-tools",
  "itertools 0.14.0",
@@ -4917,13 +4917,13 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-sync"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
  "fuel-core-services",
  "fuel-core-trace",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "futures",
  "mockall",
  "rand 0.8.6",
@@ -4936,9 +4936,9 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-syscall"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "parking_lot",
  "tracing",
 ]
@@ -4974,7 +4974,7 @@ dependencies = [
  "fuel-core-storage",
  "fuel-core-trace",
  "fuel-core-txpool",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "fuel-core-upgradable-executor",
  "futures",
  "insta",
@@ -5001,7 +5001,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-trace"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "ctor",
  "fork",
@@ -5017,13 +5017,13 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-tx-status-manager"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
  "fuel-core-metrics",
  "fuel-core-services",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "futures",
  "mockall",
  "parking_lot",
@@ -5038,7 +5038,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-txpool"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5049,7 +5049,7 @@ dependencies = [
  "fuel-core-syscall",
  "fuel-core-trace",
  "fuel-core-txpool",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "futures",
  "lru",
  "mockall",
@@ -5081,7 +5081,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-types"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "aws-config",
@@ -5106,13 +5106,13 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-upgradable-executor"
-version = "0.48.5+feeassets"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "derive_more 2.1.1",
  "fuel-core-executor",
  "fuel-core-storage",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "fuel-core-wasm-executor",
  "futures",
  "parking_lot",
@@ -5123,13 +5123,13 @@ dependencies = [
 
 [[package]]
 name = "fuel-core-wasm-executor"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "fuel-core-executor",
  "fuel-core-storage",
  "fuel-core-types 0.35.0",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "futures",
  "postcard",
  "proptest",
@@ -5202,7 +5202,7 @@ dependencies = [
 
 [[package]]
 name = "fuel-gas-price-algorithm"
-version = "0.48.5"
+version = "0.49.0"
 dependencies = [
  "proptest",
  "rand 0.8.6",
@@ -10716,7 +10716,7 @@ dependencies = [
  "fuel-core-storage",
  "fuel-core-trace",
  "fuel-core-txpool",
- "fuel-core-types 0.48.5",
+ "fuel-core-types 0.49.0",
  "futures",
  "itertools 0.14.0",
  "rand 0.8.6",
