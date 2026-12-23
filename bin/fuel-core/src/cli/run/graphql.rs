@@ -42,6 +42,12 @@ pub struct GraphQLArgs {
     )]
     pub off_chain_catch_up_parallel_blocks: NonZeroUsize,
 
+    /// Report `/v1/ready` as ready while the off-chain database is still catching up
+    /// with the on-chain database. The node imports no new blocks until it catches up,
+    /// so use this only for a node that doesn't serve live traffic.
+    #[clap(long = "ready-during-off-chain-catch-up", env)]
+    pub ready_during_off_chain_catch_up: bool,
+
     /// The max depth of GraphQL queries.
     #[clap(long = "graphql-max-depth", default_value = "16", env)]
     pub graphql_max_depth: usize,

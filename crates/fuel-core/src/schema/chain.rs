@@ -1132,6 +1132,7 @@ mod tests {
                 database_batch_size: 1,
                 block_subscriptions_queue: 1,
                 off_chain_catch_up_parallel_blocks: std::num::NonZeroUsize::MIN,
+                ready_during_off_chain_catch_up: false,
                 max_queries_depth: 16,
                 max_queries_complexity: 10_000,
                 max_queries_recursive_depth: 32,

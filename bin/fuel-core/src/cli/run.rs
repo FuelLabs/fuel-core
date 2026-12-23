@@ -699,6 +699,7 @@ impl Command {
                 block_subscriptions_queue: graphql.block_subscriptions_queue,
                 off_chain_catch_up_parallel_blocks: graphql
                     .off_chain_catch_up_parallel_blocks,
+                ready_during_off_chain_catch_up: graphql.ready_during_off_chain_catch_up,
                 max_queries_depth: graphql.graphql_max_depth,
                 max_queries_complexity: graphql.graphql_max_complexity,
                 max_queries_recursive_depth: graphql.graphql_max_recursive_depth,

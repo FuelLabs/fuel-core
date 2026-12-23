@@ -567,6 +567,7 @@ async fn health() -> Json<serde_json::Value> {
 
 /// `/v1/ready` — distinct from `/v1/health` (liveness, always dumb-up).
 /// `ready = services_started && off_chain_indexer_ready && (poa disabled || poa.is_ready())`.
+/// `ready_during_off_chain_catch_up` skips the `off_chain_indexer_ready` condition.
 /// Leader-lock status is deliberately excluded: readiness is not leadership.
 async fn ready(
     Extension(r): Extension<crate::service::adapters::ready_signal::Readiness>,
@@ -575,7 +576,9 @@ async fn ready(
     let off_chain_indexer_ready = r.off_chain_indexer_ready();
     let poa_enabled = r.poa_enabled();
     let synced = r.poa_ready().await;
-    let ready = services_started && off_chain_indexer_ready && synced;
+    let ready = services_started
+        && (off_chain_indexer_ready || r.ready_during_off_chain_catch_up())
+        && synced;
     let code = if ready {
         StatusCode::OK
     } else {
@@ -622,6 +625,10 @@ async fn ok() -> anyhow::Result<(), ()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::service::adapters::ready_signal::{
+        Readiness,
+        ReadySignal,
+    };
 
     use fuel_core_services::Service as _;
     use tokio::io::{
@@ -710,5 +717,36 @@ mod tests {
         let response = String::from_utf8(response.unwrap()).unwrap();
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.ends_with("done"));
+    }
+
+    #[tokio::test]
+    async fn ready_reports_the_index_is_behind_when_ready_during_catch_up_is_allowed() {
+        // Given
+        let started = ReadySignal::new();
+        started.send_ready_signal();
+        let readiness = Readiness::new(started, ReadySignal::new(), true, None);
+
+        // When
+        let (code, body) = ready(Extension(readiness)).await;
+
+        // Then
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body["ready"], true);
+        assert_eq!(body["off_chain_indexer_ready"], false);
+    }
+
+    #[tokio::test]
+    async fn ready_is_unavailable_while_the_index_is_behind_by_default() {
+        // Given
+        let started = ReadySignal::new();
+        started.send_ready_signal();
+        let readiness = Readiness::new(started, ReadySignal::new(), false, None);
+
+        // When
+        let (code, body) = ready(Extension(readiness)).await;
+
+        // Then
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["ready"], false);
     }
 }

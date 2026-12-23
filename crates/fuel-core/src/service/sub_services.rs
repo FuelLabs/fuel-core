@@ -456,6 +456,7 @@ pub fn init_sub_services(
     let readiness = Readiness::new(
         ready_signal_for_graphql,
         off_chain_indexer_ready.clone(),
+        config.graphql_config.ready_during_off_chain_catch_up,
         poa.as_ref().map(|service| service.shared.clone()),
     );
 

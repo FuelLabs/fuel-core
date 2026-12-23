@@ -52,6 +52,8 @@ impl Default for ReadySignal {
 pub struct Readiness {
     services_started: ReadySignal,
     off_chain_indexer_ready: ReadySignal,
+    /// Report ready while the off-chain database is still catching up.
+    ready_during_off_chain_catch_up: bool,
     poa: Option<PoASharedState>,
 }
 
@@ -59,11 +61,13 @@ impl Readiness {
     pub fn new(
         services_started: ReadySignal,
         off_chain_indexer_ready: ReadySignal,
+        ready_during_off_chain_catch_up: bool,
         poa: Option<PoASharedState>,
     ) -> Self {
         Self {
             services_started,
             off_chain_indexer_ready,
+            ready_during_off_chain_catch_up,
             poa,
         }
     }
@@ -74,6 +78,10 @@ impl Readiness {
 
     pub fn off_chain_indexer_ready(&self) -> bool {
         self.off_chain_indexer_ready.is_ready()
+    }
+
+    pub fn ready_during_off_chain_catch_up(&self) -> bool {
+        self.ready_during_off_chain_catch_up
     }
 
     pub fn poa_enabled(&self) -> bool {
@@ -90,7 +98,7 @@ impl Readiness {
 
     pub async fn is_ready(&self) -> bool {
         self.services_started()
-            && self.off_chain_indexer_ready()
+            && (self.off_chain_indexer_ready() || self.ready_during_off_chain_catch_up())
             && self.poa_ready().await
     }
 }
@@ -115,12 +123,47 @@ mod tests {
         let signal = ReadySignal::new();
         let off_chain = ReadySignal::new();
         off_chain.send_ready_signal();
-        let readiness = Readiness::new(signal.clone(), off_chain, None);
+        let readiness = Readiness::new(signal.clone(), off_chain, false, None);
 
         assert!(!readiness.is_ready().await);
         signal.send_ready_signal();
         assert!(readiness.is_ready().await);
         assert!(!readiness.poa_enabled());
         assert!(readiness.poa_ready().await);
+    }
+
+    #[tokio::test]
+    async fn is_ready_waits_for_off_chain_indexer_by_default() {
+        // Given
+        let started = ReadySignal::new();
+        let off_chain = ReadySignal::new();
+        let readiness = Readiness::new(started.clone(), off_chain.clone(), false, None);
+
+        // When
+        started.send_ready_signal();
+        let ready_during_catch_up = readiness.is_ready().await;
+        off_chain.send_ready_signal();
+        let ready_after_catch_up = readiness.is_ready().await;
+
+        // Then
+        assert!(!ready_during_catch_up);
+        assert!(ready_after_catch_up);
+    }
+
+    #[tokio::test]
+    async fn is_ready_does_not_wait_for_off_chain_indexer_when_allowed() {
+        // Given
+        let started = ReadySignal::new();
+        let readiness = Readiness::new(started.clone(), ReadySignal::new(), true, None);
+
+        // When
+        let ready_before_start = readiness.is_ready().await;
+        started.send_ready_signal();
+        let ready_during_catch_up = readiness.is_ready().await;
+
+        // Then
+        assert!(!ready_before_start);
+        assert!(ready_during_catch_up);
+        assert!(!readiness.off_chain_indexer_ready());
     }
 }

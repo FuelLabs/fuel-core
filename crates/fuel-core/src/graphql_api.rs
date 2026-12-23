@@ -43,6 +43,8 @@ pub struct ServiceConfig {
     /// Number of blocks to re-validate in parallel while the off-chain database
     /// catches up with the on-chain database.
     pub off_chain_catch_up_parallel_blocks: NonZeroUsize,
+    /// Report `/v1/ready` as ready while the off-chain database is still catching up.
+    pub ready_during_off_chain_catch_up: bool,
     pub max_queries_depth: usize,
     pub max_queries_complexity: usize,
     pub max_queries_recursive_depth: usize,
