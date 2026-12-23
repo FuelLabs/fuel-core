@@ -731,6 +731,8 @@ impl Command {
                 number_of_threads: graphql.graphql_number_of_threads,
                 database_batch_size: graphql.database_batch_size,
                 block_subscriptions_queue: graphql.block_subscriptions_queue,
+                off_chain_catch_up_parallel_blocks: graphql
+                    .off_chain_catch_up_parallel_blocks,
                 max_queries_depth: graphql.graphql_max_depth,
                 max_queries_complexity: graphql.graphql_max_complexity,
                 max_queries_recursive_depth: graphql.graphql_max_recursive_depth,
@@ -994,6 +996,29 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    fn parse_parallel_blocks(args: &[&str]) -> anyhow::Result<usize> {
+        let command = parse_command(args)?;
+        Ok(command.graphql.off_chain_catch_up_parallel_blocks.get())
+    }
+
+    #[test]
+    fn parse_off_chain_catch_up_parallel_blocks__is_one_when_not_set_or_empty() {
+        let not_set = parse_parallel_blocks(&[]);
+        let empty = parse_parallel_blocks(&["--off-chain-catch-up-parallel-blocks", ""]);
+
+        assert_eq!(not_set.unwrap(), 1);
+        assert_eq!(empty.unwrap(), 1);
+    }
+
+    #[test]
+    fn parse_off_chain_catch_up_parallel_blocks__uses_the_value() {
+        let eight = parse_parallel_blocks(&["--off-chain-catch-up-parallel-blocks", "8"]);
+        let zero = parse_parallel_blocks(&["--off-chain-catch-up-parallel-blocks", "0"]);
+
+        assert_eq!(eight.unwrap(), 8);
+        assert!(zero.is_err());
     }
 
     #[test]

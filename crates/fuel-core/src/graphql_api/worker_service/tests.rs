@@ -2,18 +2,35 @@
 
 use super::*;
 use crate::{
-    database::Database,
+    database::{
+        Database,
+        database_description::off_chain::OffChain,
+    },
     graphql_api::storage::relayed_transactions::RelayedTransactionStatuses,
     service::adapters::ready_signal::ReadySignal,
 };
-use fuel_core_services::stream::IntoBoxStream;
+use fuel_core_services::{
+    State,
+    stream::IntoBoxStream,
+};
 use fuel_core_storage::StorageAsRef;
 use fuel_core_types::{
     fuel_tx::Bytes32,
     fuel_types::BlockHeight,
     services::transaction_status::TransactionStatus,
 };
-use std::sync::Arc;
+use std::{
+    sync::{
+        Arc,
+        Mutex,
+        atomic::{
+            AtomicBool,
+            AtomicUsize,
+            Ordering,
+        },
+    },
+    time::Duration,
+};
 
 struct MockTxStatusManager;
 
@@ -160,6 +177,7 @@ async fn into_task_returns_before_off_chain_catch_up() {
             block_height_subscription_handler: Default::default(),
             block_subscription: tokio::sync::broadcast::channel(1).0,
         },
+        parallel_blocks: NonZeroUsize::MIN,
         off_chain_indexer_ready: ReadySignal::new(),
     };
 
@@ -240,6 +258,7 @@ async fn catch_up_applies_live_successor_without_revalidation() {
             block_height_subscription_handler: Default::default(),
             block_subscription: tokio::sync::broadcast::channel(1).0,
         },
+        parallel_blocks: NonZeroUsize::MIN,
         off_chain_indexer_ready: ReadySignal::new(),
     };
 
@@ -295,6 +314,7 @@ async fn catch_up_accepts_live_block_ahead_of_stale_on_chain_height() {
             block_height_subscription_handler: Default::default(),
             block_subscription: tokio::sync::broadcast::channel(1).0,
         },
+        parallel_blocks: NonZeroUsize::MIN,
         off_chain_indexer_ready: ReadySignal::new(),
     };
 
@@ -368,6 +388,7 @@ async fn catch_up_applies_live_blocks_without_revalidating_dropped_stream_events
             block_height_subscription_handler: Default::default(),
             block_subscription: tokio::sync::broadcast::channel(1).0,
         },
+        parallel_blocks: NonZeroUsize::MIN,
         off_chain_indexer_ready: ready_signal.clone(),
     };
 
@@ -393,4 +414,286 @@ async fn catch_up_applies_live_blocks_without_revalidating_dropped_stream_events
         Some(BlockHeight::new(300))
     );
     assert!(ready_signal.is_ready());
+}
+
+/// Re-validates any block. `work` runs for each height and can fail it.
+struct SlowImporter {
+    work: Box<dyn Fn(u32) -> anyhow::Result<()> + Send + Sync>,
+    running: Arc<AtomicUsize>,
+    max_running: Arc<AtomicUsize>,
+    revalidated: Arc<Mutex<Vec<u32>>>,
+}
+
+impl SlowImporter {
+    fn new(work: impl Fn(u32) -> anyhow::Result<()> + Send + Sync + 'static) -> Self {
+        Self {
+            work: Box::new(work),
+            running: Default::default(),
+            max_running: Default::default(),
+            revalidated: Default::default(),
+        }
+    }
+}
+
+impl ports::worker::BlockImporter for SlowImporter {
+    fn block_events(&self) -> BoxStream<SharedImportResult> {
+        futures::stream::pending().into_boxed()
+    }
+
+    fn block_event_at_height(
+        &self,
+        height: BlockAt,
+    ) -> anyhow::Result<SharedImportResult> {
+        let height = match height {
+            BlockAt::Genesis => 0,
+            BlockAt::Specific(height) => height.into(),
+        };
+        self.revalidated.lock().unwrap().push(height);
+        let running = self
+            .running
+            .fetch_add(1, Ordering::SeqCst)
+            .saturating_add(1);
+        self.max_running.fetch_max(running, Ordering::SeqCst);
+        let result = (self.work)(height);
+        self.running.fetch_sub(1, Ordering::SeqCst);
+        result.map(|_| shared_import_at(height))
+    }
+}
+
+fn sleep_ms(ms: u64) -> anyhow::Result<()> {
+    std::thread::sleep(Duration::from_millis(ms));
+    Ok(())
+}
+
+/// Gives up after 10 seconds so that a broken test fails instead of hanging.
+fn block_until(condition: impl Fn() -> bool) {
+    let started = Instant::now();
+    while !condition() && started.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+const PARALLEL_BLOCKS: NonZeroUsize = NonZeroUsize::new(8).unwrap();
+
+async fn catch_up_task(
+    importer: SlowImporter,
+    live_blocks: BoxStream<SharedImportResult>,
+    on_chain_height: u32,
+    database: &Database<OffChain>,
+) -> Task<MockTxStatusManager, Database<OffChain>> {
+    InitializeTask {
+        chain_id: Default::default(),
+        continue_on_error: false,
+        tx_status_manager: MockTxStatusManager,
+        blocks_events: live_blocks,
+        block_importer: importer,
+        on_chain_database: FixedHeight(Some(on_chain_height.into())),
+        off_chain_database: database.clone(),
+        base_asset_id: Default::default(),
+        shared_state: SharedState {
+            block_height_subscription_handler: Default::default(),
+            block_subscription: tokio::sync::broadcast::channel(1).0,
+            fee_asset_rates: Default::default(),
+        },
+        parallel_blocks: PARALLEL_BLOCKS,
+        off_chain_indexer_ready: ReadySignal::new(),
+    }
+    .into_task(&StateWatcher::started(), ())
+    .await
+    .expect("into_task")
+}
+
+fn off_chain_height(database: &Database<OffChain>) -> Option<u32> {
+    ports::worker::OffChainDatabase::latest_height(database)
+        .unwrap()
+        .map(Into::into)
+}
+
+#[tokio::test]
+async fn catch_up_revalidates_missing_blocks_in_parallel() {
+    // Given
+    let started = Arc::new(AtomicUsize::new(0));
+    let importer = SlowImporter::new({
+        let started = started.clone();
+        move |height| {
+            // Blocks 1 to 8 only finish once all of them are running.
+            if height > 0 {
+                started.fetch_add(1, Ordering::SeqCst);
+                block_until(|| started.load(Ordering::SeqCst) >= PARALLEL_BLOCKS.get());
+            }
+            sleep_ms(5)
+        }
+    });
+    let max_running = importer.max_running.clone();
+    let database = Database::<OffChain>::in_memory();
+    let no_live_blocks = futures::stream::pending().into_boxed();
+    let mut task = catch_up_task(importer, no_live_blocks, 30, &database).await;
+
+    // When
+    let caught_up = task.finish_startup_sync(&mut StateWatcher::started()).await;
+
+    // Then
+    assert!(caught_up.unwrap());
+    assert_eq!(off_chain_height(&database), Some(30));
+    assert_eq!(max_running.load(Ordering::SeqCst), PARALLEL_BLOCKS.get());
+}
+
+#[tokio::test]
+async fn catch_up_revalidates_one_block_at_a_time_when_parallel_blocks_is_one() {
+    // Given
+    let importer = SlowImporter::new(|_| sleep_ms(5));
+    let max_running = importer.max_running.clone();
+    let database = Database::<OffChain>::in_memory();
+    let no_live_blocks = futures::stream::pending().into_boxed();
+    let mut task = catch_up_task(importer, no_live_blocks, 10, &database).await;
+    task.startup_sync.as_mut().unwrap().parallel_blocks = NonZeroUsize::MIN;
+
+    // When
+    let caught_up = task.finish_startup_sync(&mut StateWatcher::started()).await;
+
+    // Then
+    assert!(caught_up.unwrap());
+    assert_eq!(off_chain_height(&database), Some(10));
+    assert_eq!(max_running.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn catch_up_indexes_blocks_in_order_when_later_ones_finish_first() {
+    // Given
+    let importer =
+        SlowImporter::new(|height| sleep_ms(if height % 4 == 1 { 30 } else { 0 }));
+    let database = Database::<OffChain>::in_memory();
+    let no_live_blocks = futures::stream::pending().into_boxed();
+    let mut task = catch_up_task(importer, no_live_blocks, 30, &database).await;
+
+    // When
+    let caught_up = task.finish_startup_sync(&mut StateWatcher::started()).await;
+
+    // Then
+    // The database rejects a block that is not the next height.
+    assert!(caught_up.unwrap());
+    assert_eq!(off_chain_height(&database), Some(30));
+}
+
+#[tokio::test]
+async fn catch_up_indexes_nothing_after_an_invalid_block() {
+    // Given
+    let importer = SlowImporter::new(|height| {
+        anyhow::ensure!(height != 5, "invalid block");
+        sleep_ms(if height > 5 { 50 } else { 0 })
+    });
+    let running = importer.running.clone();
+    let database = Database::<OffChain>::in_memory();
+    let no_live_blocks = futures::stream::pending().into_boxed();
+    let mut task = catch_up_task(importer, no_live_blocks, 30, &database).await;
+
+    // When
+    let caught_up = task.finish_startup_sync(&mut StateWatcher::started()).await;
+
+    // Then
+    assert!(caught_up.is_err());
+    assert_eq!(off_chain_height(&database), Some(4));
+    assert_eq!(running.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn catch_up_waits_for_running_revalidations_before_stopping() {
+    // Given
+    let started = Arc::new(AtomicUsize::new(0));
+    let release = Arc::new(AtomicBool::new(false));
+    let importer = SlowImporter::new({
+        let (started, release) = (started.clone(), release.clone());
+        move |height| {
+            if height > 0 {
+                started.fetch_add(1, Ordering::SeqCst);
+                block_until(|| release.load(Ordering::SeqCst));
+            }
+            Ok(())
+        }
+    });
+    let running = importer.running.clone();
+    let database = Database::<OffChain>::in_memory();
+    let no_live_blocks = futures::stream::pending().into_boxed();
+    let mut task = catch_up_task(importer, no_live_blocks, 30, &database).await;
+    let (state, watcher) = tokio::sync::watch::channel(State::Started);
+    let catch_up = tokio::spawn(async move {
+        let mut watcher = watcher.into();
+        task.finish_startup_sync(&mut watcher).await
+    });
+    block_until(|| started.load(Ordering::SeqCst) == PARALLEL_BLOCKS.get());
+
+    // When
+    state.send(State::Stopping).unwrap();
+
+    // Then
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!catch_up.is_finished());
+    assert_eq!(running.load(Ordering::SeqCst), PARALLEL_BLOCKS.get());
+    release.store(true, Ordering::SeqCst);
+    assert!(!catch_up.await.unwrap().unwrap());
+    assert_eq!(running.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn catch_up_uses_a_live_block_that_is_also_being_revalidated() {
+    // Given
+    // Block 3 reaches the live stream while catch-up is re-validating it, and
+    // that re-validation then fails. Block 4 is not in the live stream yet.
+    let revalidating = Arc::new(AtomicBool::new(false));
+    let release = Arc::new(AtomicBool::new(false));
+    let importer = SlowImporter::new({
+        let (revalidating, release) = (revalidating.clone(), release.clone());
+        move |height| {
+            if height == 3 {
+                revalidating.store(true, Ordering::SeqCst);
+                block_until(|| release.load(Ordering::SeqCst));
+                anyhow::bail!("the live block should be used instead");
+            }
+            Ok(())
+        }
+    });
+    let revalidated = importer.revalidated.clone();
+    let live_blocks = futures::stream::once(async move {
+        while !revalidating.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        release.store(true, Ordering::SeqCst);
+        shared_import_at(3)
+    })
+    .chain(futures::stream::pending())
+    .into_boxed();
+    let database = Database::<OffChain>::in_memory();
+    let mut task = catch_up_task(importer, live_blocks, 4, &database).await;
+
+    // When
+    let caught_up = task.finish_startup_sync(&mut StateWatcher::started()).await;
+
+    // Then
+    assert!(caught_up.unwrap());
+    assert_eq!(off_chain_height(&database), Some(4));
+    let mut revalidated = revalidated.lock().unwrap().clone();
+    revalidated.sort();
+    assert_eq!(revalidated, vec![0, 1, 2, 3, 4]);
+}
+
+#[tokio::test]
+async fn catch_up_does_not_revalidate_a_block_from_the_live_stream() {
+    // Given
+    let importer = SlowImporter::new(|_| Ok(()));
+    let revalidated = importer.revalidated.clone();
+    let live_blocks = futures::stream::iter([shared_import_at(4)])
+        .chain(futures::stream::pending())
+        .into_boxed();
+    let database = Database::<OffChain>::in_memory();
+    let mut task = catch_up_task(importer, live_blocks, 4, &database).await;
+
+    // When
+    let caught_up = task.finish_startup_sync(&mut StateWatcher::started()).await;
+
+    // Then
+    assert!(caught_up.unwrap());
+    assert_eq!(off_chain_height(&database), Some(4));
+    let mut revalidated = revalidated.lock().unwrap().clone();
+    revalidated.sort();
+    assert_eq!(revalidated, vec![0, 1, 2, 3]);
 }
