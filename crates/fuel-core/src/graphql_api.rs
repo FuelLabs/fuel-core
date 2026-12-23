@@ -5,6 +5,7 @@ use fuel_core_storage::{
 };
 use std::{
     net::SocketAddr,
+    num::NonZeroUsize,
     sync::OnceLock,
     time::Duration,
 };
@@ -39,6 +40,9 @@ pub struct ServiceConfig {
     pub number_of_threads: usize,
     pub database_batch_size: usize,
     pub block_subscriptions_queue: usize,
+    /// Number of blocks to re-validate in parallel while the off-chain database
+    /// catches up with the on-chain database.
+    pub off_chain_catch_up_parallel_blocks: NonZeroUsize,
     pub max_queries_depth: usize,
     pub max_queries_complexity: usize,
     pub max_queries_recursive_depth: usize,

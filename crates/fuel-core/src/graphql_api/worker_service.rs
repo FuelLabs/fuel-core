@@ -105,14 +105,17 @@ use fuel_core_types::{
 use futures::{
     FutureExt,
     StreamExt,
+    stream::FuturesOrdered,
 };
 use std::{
     borrow::Cow,
     collections::VecDeque,
+    num::NonZeroUsize,
     ops::Deref,
     sync::Arc,
     time::Instant,
 };
+use tokio::task::JoinHandle;
 
 #[cfg(test)]
 mod tests;
@@ -125,6 +128,7 @@ pub(crate) struct Context<'a, TxStatusManager, BlockImporter, OnChain, OffChain>
     pub(crate) continue_on_error: bool,
     pub(crate) block_subscriptions_queue: usize,
     pub(crate) fee_asset_rates: FeeAssetRates,
+    pub(crate) parallel_blocks: NonZeroUsize,
     pub(crate) consensus_parameters: &'a ConsensusParameters,
     pub(crate) off_chain_indexer_ready: ReadySignal,
 }
@@ -140,6 +144,7 @@ pub struct InitializeTask<TxStatusManager, BlockImporter, OnChain, OffChain> {
     off_chain_database: OffChain,
     base_asset_id: AssetId,
     shared_state: SharedState,
+    parallel_blocks: NonZeroUsize,
     off_chain_indexer_ready: ReadySignal,
 }
 
@@ -173,7 +178,13 @@ struct StartupSync {
     target_chain_height: Option<BlockHeight>,
     importer: Arc<dyn ports::worker::BlockImporter>,
     on_chain: Arc<dyn OnChainDatabase>,
+    /// How many missing blocks to re-validate at once. A block only reads the
+    /// committed on-chain state before it, so the blocks don't wait for each other.
+    parallel_blocks: NonZeroUsize,
 }
+
+/// The blocks right after the off-chain height, in order.
+type Revalidations = FuturesOrdered<JoinHandle<anyhow::Result<SharedImportResult>>>;
 
 impl<TxStatusManager, D> Task<TxStatusManager, D>
 where
@@ -273,10 +284,22 @@ where
         let started = Instant::now();
         let mut logged = false;
         let mut applied = 0u64;
+        let mut revalidations = Revalidations::new();
 
         let result = self
-            .catch_up(&mut sync, watcher, &mut target, &mut logged, &mut applied)
+            .catch_up(
+                &mut sync,
+                watcher,
+                &mut target,
+                &mut logged,
+                &mut applied,
+                &mut revalidations,
+            )
             .await;
+        // spawn_blocking cannot be interrupted; await so
+        // FuelService database.shutdown() does not race the
+        // still-running re-validations.
+        while revalidations.next().await.is_some() {}
 
         match result {
             Ok(true) => {
@@ -307,6 +330,7 @@ where
         target: &mut Option<BlockHeight>,
         logged: &mut bool,
         applied: &mut u64,
+        revalidations: &mut Revalidations,
     ) -> anyhow::Result<bool> {
         // Blocks committed before this process are not in the live stream.
         // `block_event_at_height` re-executes those. Blocks committed during
@@ -350,6 +374,8 @@ where
                 Self::is_successor(off_chain_height, Self::import_height(block))
             }) {
                 let block = buffered.pop_front().expect("front was checked above");
+                // The live stream has this block, so drop its re-validation.
+                let _ = revalidations.next().await;
                 // Commit is visible on the stream before `latest_height` must be.
                 // Raising the target here avoids treating that block as a rewind.
                 Self::raise_target(target, Self::import_height(&block));
@@ -367,59 +393,54 @@ where
                 *logged = true;
             }
 
-            let next_block_height = match off_chain_height {
-                Some(height) => {
-                    BlockAt::Specific(BlockHeight::new(height.saturating_add(1)))
-                }
-                None => BlockAt::Genesis,
+            // The live stream has the blocks from the first buffered one on.
+            let last_to_revalidate = match buffered.front() {
+                Some(block) => Self::import_height(block).pred(),
+                None => *target,
             };
-            tracing::debug!(?next_block_height, "Off-chain catch-up block");
-
-            let importer = Arc::clone(&sync.importer);
-            let mut fetch = tokio::task::spawn_blocking(move || {
-                importer.block_event_at_height(next_block_height)
-            });
-
-            loop {
-                tokio::select! {
-                    biased;
-
-                    _ = watcher.while_started() => {
-                        // spawn_blocking cannot be interrupted; await so
-                        // FuelService database.shutdown() does not race the
-                        // still-running re-validation.
-                        let _ = fetch.await;
-                        return Ok(false);
-                    }
-
-                    joined = &mut fetch => {
-                        let import_result = joined.map_err(|err| {
-                            anyhow::anyhow!("off-chain catch-up task failed: {err}")
-                        })??;
-                        self.process_block(import_result)?;
-                        *applied = applied.saturating_add(1);
-                        break;
-                    }
-
-                    maybe_block = self.block_importer.next() => {
-                        let Some(block) = maybe_block else {
-                            let _ = fetch.await;
-                            return Ok(false);
-                        };
-                        if Self::is_successor(off_chain_height, Self::import_height(&block))
-                        {
-                            // Live stream already has the next height.
-                            // Still await the unused re-validation so it
-                            // cannot overlap the next spawn_blocking or a
-                            // later database.shutdown().
-                            let _ = fetch.await;
-                            Self::raise_target(target, Self::import_height(&block));
-                            self.process_block(block)?;
-                            *applied = applied.saturating_add(1);
+            while revalidations.len() < sync.parallel_blocks.get() {
+                let next_block_height = match off_chain_height {
+                    Some(height) => {
+                        let queued = u32::try_from(revalidations.len())?;
+                        let next = BlockHeight::new(
+                            height.saturating_add(queued).saturating_add(1),
+                        );
+                        if Some(next) > last_to_revalidate {
                             break;
                         }
-                        Self::push_live(&mut buffered, block);
+                        BlockAt::Specific(next)
                     }
+                    None if revalidations.is_empty() => BlockAt::Genesis,
+                    None => break,
+                };
+                tracing::debug!(?next_block_height, "Off-chain catch-up block");
+
+                let importer = Arc::clone(&sync.importer);
+                revalidations.push_back(tokio::task::spawn_blocking(move || {
+                    importer.block_event_at_height(next_block_height)
+                }));
+            }
+
+            tokio::select! {
+                biased;
+
+                _ = watcher.while_started() => {
+                    return Ok(false);
+                }
+
+                Some(joined) = revalidations.next() => {
+                    let import_result = joined.map_err(|err| {
+                        anyhow::anyhow!("off-chain catch-up task failed: {err}")
+                    })??;
+                    self.process_block(import_result)?;
+                    *applied = applied.saturating_add(1);
+                }
+
+                maybe_block = self.block_importer.next() => {
+                    let Some(block) = maybe_block else {
+                        return Ok(false);
+                    };
+                    Self::push_live(&mut buffered, block);
                 }
             }
         }
@@ -860,6 +881,7 @@ where
             continue_on_error,
             base_asset_id,
             shared_state,
+            parallel_blocks,
             off_chain_indexer_ready,
         } = self;
 
@@ -871,6 +893,7 @@ where
             target_chain_height,
             importer: Arc::new(block_importer),
             on_chain: Arc::new(on_chain_database),
+            parallel_blocks,
         });
 
         Ok(Task {
@@ -944,8 +967,9 @@ where
         if self.startup_sync.is_some() {
             // Catch-up did not finish. Applying a live block here would commit
             // it ahead of the off-chain tip. The next start re-reads by height.
-            // In-flight spawn_blocking re-validation was awaited in catch_up
-            // before run() returned, so database.shutdown() is safe after this.
+            // In-flight spawn_blocking re-validations were awaited in
+            // finish_startup_sync before run() returned, so database.shutdown()
+            // is safe after this.
             return Ok(());
         }
         // Process all remaining blocks before shutdown to not lose any data.
@@ -985,6 +1009,7 @@ where
         continue_on_error,
         block_subscriptions_queue,
         fee_asset_rates,
+        parallel_blocks,
         consensus_parameters,
         off_chain_indexer_ready,
     } = context;
@@ -1011,6 +1036,7 @@ where
         continue_on_error,
         base_asset_id: *consensus_parameters.base_asset_id(),
         shared_state,
+        parallel_blocks,
         off_chain_indexer_ready,
     });
 

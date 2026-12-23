@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 - [3375](https://github.com/FuelLabs/fuel-core/pull/3375): Document the `fuel-core` release process in `docs/developers/releasing.md` and add the `fuel-core-release` agent skill.
+- [3384](https://github.com/FuelLabs/fuel-core/pull/3384): Add `--off-chain-catch-up-parallel-blocks` to re-validate several missing blocks at once while the off-chain index catches up at startup. The default of `1` keeps the current behavior.
 
 ### Changed
 - [3377](https://github.com/FuelLabs/fuel-core/pull/3377): Move CI and Docker image workflows off WarpBuild runners to GitHub-hosted runners and the shared FuelLabs docker-build-push workflow.
