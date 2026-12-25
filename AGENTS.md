@@ -44,3 +44,15 @@ See `CONTEXT.md` for Ready vs Health, Height Gap, and Max Sync Height Diff.
 ## Releases
 
 See `docs/developers/releasing.md` for the human release runbook, or invoke the `fuel-core-release` skill (`.agents/skills/fuel-core-release/SKILL.md`) when preparing, bumping, or publishing a `fuel-core` release.
+
+## Disk usage
+
+`target/` grows to many GB in this workspace. Keep local disk use low:
+
+- After `cargo build` / `cargo test`, run `cargo clean` when you finish work in a checkout or worktree.
+- When you use `git worktree`, remove a worktree when its work is merged, closed, or only waits on review. Push needed commits first, then:
+
+  ```bash
+  git worktree remove <path>
+  git worktree prune
+  ```
