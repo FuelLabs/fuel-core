@@ -38,12 +38,18 @@ pub struct BackupArgs {
     /// Offline prune history older than this duration before backup (e.g. `30d`).
     /// Prunes the `--from` database in place, then backs it up: the pruned history
     /// is gone from `--from` even if the backup step fails. Snapshot the volume
-    /// first if you need a way back.
+    /// first if you need a way back. Needs `--prune-in-place`.
     /// Deletes offchain indexes/statuses and aged onchain blocks/txs (scope B);
     /// keeps live Coins/Contracts/UTXO. Never use `--db-prune` for retention
     /// (that flag destroys the DB). Full Archive must leave this unset.
     #[arg(long = "history-retention", env)]
     pub history_retention: Option<humantime::Duration>,
+
+    /// Confirms that `--history-retention` may delete history from the `--from`
+    /// database in place. Required with `--history-retention`. It has no env var
+    /// on purpose, so it must be set on the command line.
+    #[arg(long = "prune-in-place")]
+    pub prune_in_place: bool,
 
     /// RocksDB cache budget in MiB **per database** for the history prune
     /// (block cache and row cache each take one third). A small cache makes the
@@ -69,18 +75,35 @@ pub struct RestoreArgs {
 pub fn exec(command: Command) -> anyhow::Result<()> {
     match command {
         Command::Backup(args) => {
-            let history_prune =
-                args.history_retention.map(|retention| HistoryPruneOptions {
-                    retention: retention.into(),
-                    cache_bytes: args
-                        .history_retention_cache_mib
-                        .saturating_mul(1024)
-                        .saturating_mul(1024),
-                });
+            let history_prune = history_prune_options(&args)?;
             backup(&args.from, &args.to, &args.file_name, history_prune)
         }
         Command::Restore(args) => restore(&args.to, &args.from),
     }
+}
+
+/// Prune settings from the backup args. `--history-retention` changes `--from`
+/// in place, so it is refused unless `--prune-in-place` is also set.
+pub fn history_prune_options(
+    args: &BackupArgs,
+) -> anyhow::Result<Option<HistoryPruneOptions>> {
+    let Some(retention) = args.history_retention else {
+        return Ok(None);
+    };
+    if !args.prune_in_place {
+        anyhow::bail!(
+            "--history-retention deletes history from the --from database in place, \
+             and that is not undone if the backup fails. Snapshot the volume first, \
+             then add --prune-in-place to confirm."
+        );
+    }
+    Ok(Some(HistoryPruneOptions {
+        retention: retention.into(),
+        cache_bytes: args
+            .history_retention_cache_mib
+            .saturating_mul(1024)
+            .saturating_mul(1024),
+    }))
 }
 
 /// Offline history prune settings for `archive backup`.

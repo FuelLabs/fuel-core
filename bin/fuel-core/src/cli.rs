@@ -751,8 +751,8 @@ mod tests {
         #[test]
         fn backup_accepts_history_retention() {
             // given
-            let line =
-                "./core archive backup --from ./db --to ./backup --history-retention 30d";
+            let line = "./core archive backup --from ./db --to ./backup \
+                        --history-retention 30d --prune-in-place";
 
             // when
             let command = super::parse_cli(line, "")
@@ -769,6 +769,54 @@ mod tests {
                 args.history_retention.map(std::time::Duration::from),
                 Some(std::time::Duration::from_secs(2_592_000))
             );
+            assert!(args.prune_in_place);
+            let options = crate::cli::archive::history_prune_options(&args)
+                .expect("prune is confirmed")
+                .expect("prune is requested");
+            assert_eq!(options.retention, std::time::Duration::from_secs(2_592_000));
+        }
+
+        #[test]
+        fn backup_history_retention_requires_prune_in_place() {
+            // given
+            let line =
+                "./core archive backup --from ./db --to ./backup --history-retention 30d";
+            let command = super::parse_cli(line, "")
+                .expect("should parse the archive backup command")
+                .command;
+            let super::Fuel::Archive(crate::cli::archive::Command::Backup(args)) =
+                command
+            else {
+                panic!("Expected archive backup");
+            };
+
+            // when
+            let result = crate::cli::archive::history_prune_options(&args);
+
+            // then
+            let error = result.expect_err("prune without --prune-in-place must fail");
+            assert!(error.to_string().contains("--prune-in-place"));
+        }
+
+        #[test]
+        fn backup_without_history_retention_needs_no_confirmation() {
+            // given
+            let line = "./core archive backup --from ./db --to ./backup";
+            let command = super::parse_cli(line, "")
+                .expect("should parse the archive backup command")
+                .command;
+            let super::Fuel::Archive(crate::cli::archive::Command::Backup(args)) =
+                command
+            else {
+                panic!("Expected archive backup");
+            };
+
+            // when
+            let result = crate::cli::archive::history_prune_options(&args)
+                .expect("plain backup is allowed");
+
+            // then
+            assert!(result.is_none());
         }
     }
 }

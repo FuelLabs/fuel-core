@@ -202,7 +202,8 @@ pub struct Command {
     /// (full wipe). Full Archive must leave unset.
     ///
     /// Online continuous prune worker is a fast follow; use
-    /// `archive backup --history-retention` for offline prune-before-backup.
+    /// `archive backup --history-retention --prune-in-place` for offline
+    /// prune-before-backup.
     #[arg(long = "history-retention", env)]
     pub history_retention: Option<humantime::Duration>,
 
