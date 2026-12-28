@@ -3,6 +3,7 @@ use clap::{
     Subcommand,
 };
 use fuel_core::combined_database::CombinedDatabase;
+use fuel_core_types::tai64::Tai64;
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
@@ -33,7 +34,32 @@ pub struct BackupArgs {
         help = "The name of the tar file to create"
     )]
     pub file_name: String,
+
+    /// Offline prune history older than this duration before backup (e.g. `30d`).
+    /// Prunes the `--from` database in place, then backs it up: the pruned history
+    /// is gone from `--from` even if the backup step fails. Snapshot the volume
+    /// first if you need a way back. Needs `--prune-in-place`.
+    /// Deletes offchain indexes/statuses and aged onchain blocks/txs (scope B);
+    /// keeps live Coins/Contracts/UTXO. Never use `--db-prune` for retention
+    /// (that flag destroys the DB). Full Archive must leave this unset.
+    #[arg(long = "history-retention", env)]
+    pub history_retention: Option<humantime::Duration>,
+
+    /// Confirms that `--history-retention` may delete history from the `--from`
+    /// database in place. Required with `--history-retention`. It has no env var
+    /// on purpose, so it must be set on the command line.
+    #[arg(long = "prune-in-place")]
+    pub prune_in_place: bool,
+
+    /// RocksDB cache budget in MiB **per database** for the history prune
+    /// (block cache and row cache each take one third). A small cache makes the
+    /// prune re-read index/filter blocks from disk. Size it below the memory limit.
+    #[arg(long = "history-retention-cache-mib", env, default_value_t = DEFAULT_PRUNE_CACHE_MIB)]
+    pub history_retention_cache_mib: usize,
 }
+
+/// Default for `--history-retention-cache-mib`; matches `DEFAULT_PRUNE_CACHE_CAPACITY`.
+const DEFAULT_PRUNE_CACHE_MIB: usize = 4 * 1024;
 
 #[derive(Debug, Parser)]
 pub struct RestoreArgs {
@@ -48,13 +74,80 @@ pub struct RestoreArgs {
 
 pub fn exec(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Backup(args) => backup(&args.from, &args.to, &args.file_name),
+        Command::Backup(args) => {
+            let history_prune = history_prune_options(&args)?;
+            backup(&args.from, &args.to, &args.file_name, history_prune)
+        }
         Command::Restore(args) => restore(&args.to, &args.from),
     }
 }
 
+/// Prune settings from the backup args. `--history-retention` changes `--from`
+/// in place, so it is refused unless `--prune-in-place` is also set.
+pub fn history_prune_options(
+    args: &BackupArgs,
+) -> anyhow::Result<Option<HistoryPruneOptions>> {
+    let Some(retention) = args.history_retention else {
+        return Ok(None);
+    };
+    if !args.prune_in_place {
+        anyhow::bail!(
+            "--history-retention deletes history from the --from database in place, \
+             and that is not undone if the backup fails. Snapshot the volume first, \
+             then add --prune-in-place to confirm."
+        );
+    }
+    Ok(Some(HistoryPruneOptions {
+        retention: retention.into(),
+        cache_bytes: args
+            .history_retention_cache_mib
+            .saturating_mul(1024)
+            .saturating_mul(1024),
+    }))
+}
+
+/// Offline history prune settings for `archive backup`.
+#[derive(Debug, Clone, Copy)]
+pub struct HistoryPruneOptions {
+    pub retention: std::time::Duration,
+    /// RocksDB cache budget in bytes, per database.
+    pub cache_bytes: usize,
+}
+
+fn maybe_prune_before_backup(
+    db_dir: &str,
+    history_prune: Option<HistoryPruneOptions>,
+) -> anyhow::Result<()> {
+    if let Some(options) = history_prune {
+        tracing::info!(
+            retention = ?options.retention,
+            cache_bytes = options.cache_bytes,
+            "Pruning history (scope B) before archive backup"
+        );
+        let started = std::time::Instant::now();
+        let report = CombinedDatabase::prune_history_at(
+            db_dir.as_ref(),
+            options.retention,
+            Tai64::now(),
+            options.cache_bytes,
+        )?;
+        tracing::info!(
+            ?report,
+            elapsed_secs = started.elapsed().as_secs(),
+            "History prune complete"
+        );
+    }
+    Ok(())
+}
+
 #[cfg(not(feature = "archive"))]
-pub fn backup(db_dir: &str, backup_path: &str, _: &str) -> anyhow::Result<()> {
+pub fn backup(
+    db_dir: &str,
+    backup_path: &str,
+    _: &str,
+    history_prune: Option<HistoryPruneOptions>,
+) -> anyhow::Result<()> {
+    maybe_prune_before_backup(db_dir, history_prune)?;
     CombinedDatabase::backup(db_dir.as_ref(), backup_path.as_ref())?;
     Ok(())
 }
@@ -64,7 +157,9 @@ pub fn backup(
     db_dir: &str,
     backup_path: &str,
     tar_file_name: &str,
+    history_prune: Option<HistoryPruneOptions>,
 ) -> anyhow::Result<()> {
+    maybe_prune_before_backup(db_dir, history_prune)?;
     let tmp_dir = tempfile::TempDir::new()?;
     CombinedDatabase::backup(db_dir.as_ref(), tmp_dir.path())?;
     archiver::add_to_archive(tmp_dir.path(), backup_path.as_ref(), tar_file_name)?;

@@ -8,7 +8,6 @@ use crate::{
     coins_query::CoinsQueryError,
     fuel_core_graphql_api::{
         Config as GraphQLConfig,
-        IntoApiResult,
         api_service::{
             BlockProducer,
             ChainInfoProvider,
@@ -211,10 +210,34 @@ impl TxQuery {
 
         match txpool.transaction(id).await? {
             Some(transaction) => Ok(Some(Transaction(transaction, id))),
-            _ => query
-                .transaction(&id)
-                .map(|tx| Transaction::from_tx(id, tx))
-                .into_api_result(),
+            _ => {
+                let result = query.transaction(&id);
+                if result.is_not_found() {
+                    // Only a transaction recorded as pruned below the stored
+                    // cutoff gets the named retention error. Unknown ids (and
+                    // DBs without a stored cutoff) return `null`.
+                    let config = ctx.data_unchecked::<GraphQLConfig>();
+                    let cutoff = query.history_retention_cutoff()?;
+                    if let Some(height) = query.pruned_transaction_height(&id)?
+                        && let Some(retention) =
+                            crate::graphql_api::retention_below_cutoff(
+                                config, cutoff, height,
+                            )
+                    {
+                        return Err(
+                            crate::graphql_api::history_retention_transaction_error(
+                                retention,
+                            ),
+                        );
+                    }
+                    Ok(None)
+                } else {
+                    result
+                        .map(|tx| Transaction::from_tx(id, tx))
+                        .map(Some)
+                        .map_err(Into::into)
+                }
+            }
         }
     }
 
@@ -236,6 +259,8 @@ impl TxQuery {
         use futures::stream::StreamExt;
         let query = ctx.read_view()?;
         let query_ref = query.as_ref();
+        let retention = ctx.data_unchecked::<GraphQLConfig>().history_retention;
+        let cutoff = query.history_retention_cutoff()?;
         crate::schema::query_pagination(
             after,
             before,
@@ -286,8 +311,30 @@ impl TxQuery {
                                 .collect::<Vec<_>>();
                             let txs = async_query.transactions(tx_ids).await;
                             let txs =
-                                txs.into_iter().zip(chunk).map(|(result, sorted)| {
-                                    result.map(|tx| {
+                                txs.into_iter().zip(chunk).map(move |(result, sorted)| {
+                                    let tx = match result {
+                                        Ok(tx) => Ok(tx),
+                                        // A transaction body pruned below the cutoff
+                                        // returns the named retention error.
+                                        Err(err) if err.is_not_found() => {
+                                            if let (Some(retention), Some(cutoff)) =
+                                                (retention, cutoff)
+                                                && sorted.block_height < cutoff
+                                            {
+                                                Err(StorageError::Other(
+                                                    anyhow::anyhow!(
+                                                        crate::database::history_retention::retention_transaction_error_message(
+                                                            retention
+                                                        )
+                                                    ),
+                                                ))
+                                            } else {
+                                                Err(err)
+                                            }
+                                        }
+                                        Err(err) => Err(err),
+                                    };
+                                    tx.map(|tx| {
                                         (sorted, Transaction::from_tx(sorted.tx_id.0, tx))
                                     })
                                 });

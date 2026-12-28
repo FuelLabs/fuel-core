@@ -870,6 +870,14 @@ where
         Ok(())
     }
 
+    /// Forces a manual compaction of one column family. Blocks until compaction
+    /// finishes. After a bulk prune this rewrites SST files without the deleted
+    /// keys/tombstones, so queries and `archive backup` do not keep paying for them.
+    pub fn compact_column(&self, column: Description::Column) {
+        let cf = self.cf(column);
+        self.db.compact_range_cf(&cf, None::<&[u8]>, None::<&[u8]>);
+    }
+
     pub fn shutdown(&self) {
         // Signal rocksdb's background compaction/flush threads to stop. We
         // use `wait=false` so this returns immediately — each `CombinedDatabase`

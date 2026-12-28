@@ -41,6 +41,7 @@ pub mod balances;
 pub mod blocks;
 pub mod coins;
 pub mod contracts;
+pub mod history_retention;
 pub mod messages;
 pub mod old;
 pub mod statistic;
@@ -105,6 +106,10 @@ pub enum Column {
     CoinsToSpend = 26,
     /// Latest on-chain fee asset rates.
     FeeAssetObservations = 27,
+    /// See [`HistoryRetentionMetadata`](history_retention::HistoryRetentionMetadata)
+    HistoryRetentionMetadata = 28,
+    /// See [`PrunedTransactions`](history_retention::PrunedTransactions)
+    PrunedTransactions = 29,
 }
 
 impl Column {

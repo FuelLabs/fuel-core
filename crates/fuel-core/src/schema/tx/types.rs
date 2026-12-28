@@ -833,15 +833,34 @@ impl Transaction {
 
         let tx_status_manager = ctx.data_unchecked::<DynTxStatusManager>();
 
-        get_tx_status(
+        let status = get_tx_status(
             &id,
             query.as_ref(),
             tx_status_manager,
             include_preconfirmation.unwrap_or(false),
         )
         .await
-        .map(|status| status.map(|status| TransactionStatus::new(id, status)))
-        .map_err(Into::into)
+        .map_err(Into::<async_graphql::Error>::into)?;
+
+        match status {
+            Some(status) => Ok(Some(TransactionStatus::new(id, status))),
+            None => {
+                // Only a transaction recorded as pruned below the stored cutoff
+                // gets the named retention error; otherwise the status is simply
+                // unknown (`null`, e.g. a pending transaction).
+                let config = ctx.data_unchecked::<crate::fuel_core_graphql_api::Config>();
+                let cutoff = query.history_retention_cutoff()?;
+                if let Some(height) = query.pruned_transaction_height(&id)?
+                    && let Some(retention) =
+                        crate::graphql_api::retention_below_cutoff(config, cutoff, height)
+                {
+                    return Err(crate::graphql_api::history_retention_status_error(
+                        retention,
+                    ));
+                }
+                Ok(None)
+            }
+        }
     }
 
     async fn script(&self) -> Option<HexString> {

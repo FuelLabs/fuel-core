@@ -3,6 +3,7 @@ use fuel_core_storage::{
     Error as StorageError,
     IsNotFound,
 };
+use fuel_core_types::fuel_types::BlockHeight;
 use std::{
     net::SocketAddr,
     num::NonZeroUsize,
@@ -26,6 +27,11 @@ pub struct Config {
     pub debug: bool,
     pub allow_syscall: bool,
     pub historical_execution: bool,
+    /// When set, missing history at a height strictly below the persisted
+    /// retention cutoff returns the named retention error instead of `null`.
+    /// Missing data above the tip, unknown ids, and databases without a stored
+    /// cutoff still return `null`.
+    pub history_retention: Option<Duration>,
     pub expensive_subscriptions: bool,
     pub max_tx: usize,
     pub max_gas: u64,
@@ -201,4 +207,43 @@ pub fn require_expensive_subscriptions(ctx: &Context<'_>) -> async_graphql::Resu
             "`--expensive-subscriptions` is required for this operation",
         ))
     }
+}
+
+/// Error when GraphQL status/receipts were pruned by history retention.
+pub fn history_retention_status_error(retention: Duration) -> async_graphql::Error {
+    async_graphql::Error::new(
+        crate::database::history_retention::retention_window_error_message(retention),
+    )
+}
+
+/// Error when a transaction body was pruned by history retention.
+pub fn history_retention_transaction_error(retention: Duration) -> async_graphql::Error {
+    async_graphql::Error::new(
+        crate::database::history_retention::retention_transaction_error_message(
+            retention,
+        ),
+    )
+}
+
+/// Error when a block was pruned by history retention.
+pub fn history_retention_block_error(retention: Duration) -> async_graphql::Error {
+    async_graphql::Error::new(
+        crate::database::history_retention::retention_block_error_message(retention),
+    )
+}
+
+/// Returns the retention duration when `height` is strictly below the persisted
+/// cutoff (the first kept height).
+///
+/// Returns `None` when retention is disabled, when the database has no stored
+/// cutoff (pruned by an older image), or when the height is at/above the cutoff
+/// (including heights above the tip). Callers then answer with `null`.
+pub fn retention_below_cutoff(
+    config: &Config,
+    cutoff: Option<BlockHeight>,
+    height: BlockHeight,
+) -> Option<Duration> {
+    let retention = config.history_retention?;
+    let cutoff = cutoff?;
+    (height < cutoff).then_some(retention)
 }

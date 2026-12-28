@@ -69,6 +69,10 @@ pub trait TransactableStorage<Height>: IterableStore + Debug + Send + Sync {
 
     fn rollback_block_to(&self, height: &Height) -> StorageResult<()>;
 
+    /// Forces compaction of one column family, dropping tombstones and
+    /// deleted entries from the on-disk SST files. No-op for in-memory stores.
+    fn compact_column(&self, _column: Self::Column) {}
+
     fn shutdown(&self) {
         // Do nothing by default
     }

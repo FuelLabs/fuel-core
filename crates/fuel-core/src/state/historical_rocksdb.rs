@@ -630,6 +630,10 @@ where
         self.rollback_block_to(height.as_u64())
     }
 
+    fn compact_column(&self, column: Self::Column) {
+        self.db.compact_column(Column::OriginalColumn(column));
+    }
+
     fn shutdown(&self) {
         self.db.shutdown()
     }

@@ -42,6 +42,8 @@ mod graphql_extensions;
 mod health;
 #[cfg(not(feature = "only-p2p"))]
 mod helpers;
+#[cfg(not(feature = "only-p2p"))]
+mod history_retention;
 #[cfg(feature = "leader_lock")]
 #[cfg(not(feature = "not_leader_lock"))]
 #[cfg(not(feature = "only-p2p"))]
