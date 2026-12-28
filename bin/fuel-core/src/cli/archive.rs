@@ -36,6 +36,9 @@ pub struct BackupArgs {
     pub file_name: String,
 
     /// Offline prune history older than this duration before backup (e.g. `30d`).
+    /// Prunes the `--from` database in place, then backs it up: the pruned history
+    /// is gone from `--from` even if the backup step fails. Snapshot the volume
+    /// first if you need a way back.
     /// Deletes offchain indexes/statuses and aged onchain blocks/txs (scope B);
     /// keeps live Coins/Contracts/UTXO. Never use `--db-prune` for retention
     /// (that flag destroys the DB). Full Archive must leave this unset.

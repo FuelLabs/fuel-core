@@ -243,7 +243,7 @@ fn store_cutoff(
 
 /// Compacts the off-chain owner-tx index column so deleted keys and their
 /// tombstones are dropped from the on-disk SST files. No-op for in-memory DBs.
-fn compact_owner_index(off_chain: &Database<OffChain>) {
+pub(crate) fn compact_owner_index(off_chain: &Database<OffChain>) {
     use crate::fuel_core_graphql_api::storage::Column as OffChainColumn;
 
     off_chain
@@ -485,6 +485,11 @@ pub fn prune_history(
         ..Default::default()
     };
 
+    // Persist the cutoff before any delete. If the prune stops part way, data
+    // missing below the cutoff is reported as pruned (not unknown), and a re-run
+    // resumes from disk state with the same or a higher cutoff.
+    store_cutoff(off_chain, actual_cutoff)?;
+
     let genesis = chain_genesis_height(on_chain)?;
     let heights: Vec<BlockHeight> = on_chain
         .iter_all_keys::<FuelBlocks>(Some(IterDirection::Forward))
@@ -535,8 +540,6 @@ pub fn prune_history(
     // Drop the deleted owner-index keys/tombstones from the SST files so
     // `transactionsByOwner` and `archive backup` do not keep paying for them.
     compact_owner_index(off_chain);
-    // Persist the actual cutoff (first kept height) and report the same value.
-    store_cutoff(off_chain, actual_cutoff)?;
 
     Ok(report)
 }

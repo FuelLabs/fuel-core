@@ -420,6 +420,12 @@ impl CombinedDatabase {
             // (first kept height) so logs match the DB metadata.
             let stored =
                 crate::database::history_retention::stored_cutoff(&self.off_chain)?;
+            if stored.is_none() {
+                // No stored cutoff: a prune by an older image (wider window now)
+                // can still leave owner-index tombstones. Drop them; the cutoff
+                // stays unknown because this run cannot prove it.
+                crate::database::history_retention::compact_owner_index(&self.off_chain);
+            }
             tracing::info!(
                 ?stored,
                 "History prune: nothing older than the retention window"

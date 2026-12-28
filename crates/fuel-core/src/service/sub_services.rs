@@ -576,8 +576,9 @@ pub fn init_sub_services(
                 retention_secs = retention.as_secs(),
                 "--history-retention is set, but this database has no stored retention cutoff \
                  (never pruned, or pruned by an older image). Missing blocks and transactions \
-                 return null instead of a retention error. Run `fuel-core archive backup \
-                 --history-retention <duration>` once to persist the actual cutoff."
+                 return null instead of a retention error. To persist the actual cutoff, run \
+                 `fuel-core archive backup --history-retention <duration>` once with the same \
+                 or a shorter duration than the earlier prune."
             );
         }
     }
