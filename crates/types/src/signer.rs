@@ -160,7 +160,7 @@ async fn sign_with_kms(
     // https://stackoverflow.com/a/71475108
     let sig = k256::ecdsa::Signature::from_der(&signature_der)
         .map_err(|_| anyhow!("invalid DER signature from AWS KMS"))?;
-    let sig = sig.normalize_s().unwrap_or(sig);
+    let sig = sig.normalize_s();
 
     // This is a hack to get the recovery id. The signature should be normalized
     // before computing the recovery id, but aws kms doesn't support this, and

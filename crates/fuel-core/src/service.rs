@@ -69,6 +69,7 @@ use fuel_core_block_aggregator_api::db::storage_or_remote_db::StorageOrRemoteBlo
 
 pub mod adapters;
 pub mod config;
+pub mod fee_assets;
 pub mod genesis;
 pub mod metrics;
 mod query;

@@ -104,10 +104,12 @@ pub enum Column {
     AssetsInfo = 25,
     /// Index of the coins that are available to spend.
     CoinsToSpend = 26,
+    /// Latest on-chain fee asset rates.
+    FeeAssetObservations = 27,
     /// See [`HistoryRetentionMetadata`](history_retention::HistoryRetentionMetadata)
-    HistoryRetentionMetadata = 27,
+    HistoryRetentionMetadata = 28,
     /// See [`PrunedTransactions`](history_retention::PrunedTransactions)
-    PrunedTransactions = 28,
+    PrunedTransactions = 29,
 }
 
 impl Column {

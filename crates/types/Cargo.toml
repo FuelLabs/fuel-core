@@ -19,7 +19,7 @@ da-compression = ["fuel-vm-private/da-compression"]
 std = ["alloc", "fuel-vm-private/std", "bs58", "ed25519/std", "ed25519-dalek/std"]
 random = ["dep:rand", "fuel-vm-private/random"]
 test-helpers = ["random", "fuel-vm-private/test-helpers", "dep:proptest"]
-aws-kms = ["dep:aws-sdk-kms"]
+aws-kms = ["dep:aws-sdk-kms", "k256/pkcs8"]
 fault-proving = []
 
 [dependencies]
@@ -32,7 +32,7 @@ ed25519 = { workspace = true, default-features = false }
 ed25519-dalek = { workspace = true, default-features = false }
 educe = { workspace = true, optional = true }
 fuel-vm-private = { workspace = true, default-features = false, features = ["alloc"] }
-k256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
+k256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 parking_lot = { workspace = true }
 proptest = { workspace = true, optional = true }
 rand = { workspace = true, optional = true }

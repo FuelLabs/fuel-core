@@ -47,6 +47,7 @@ use fuel_core_storage::Error as StorageError;
 use fuel_core_types::{
     fuel_tx::{
         self,
+        Chargeable,
         Executable,
         TxId,
         field::{
@@ -77,7 +78,10 @@ use fuel_core_types::{
         },
         policies::PolicyType,
     },
-    fuel_types::canonical::Serialize,
+    fuel_types::{
+        BlockHeight,
+        canonical::Serialize,
+    },
     fuel_vm::ProgramState as VmProgramState,
     services::{
         executor::{
@@ -95,6 +99,24 @@ use std::{
     sync::Arc,
     vec::IntoIter,
 };
+
+fn finalized_fee_asset_id(
+    ctx: &Context<'_>,
+    tx_id: &TxId,
+    height: &BlockHeight,
+) -> async_graphql::Result<AssetId> {
+    let view = ctx.read_view()?;
+    let block = view.block(height)?;
+    let params = ctx
+        .data_unchecked::<ChainInfoProvider>()
+        .consensus_params_at_version(&block.header().consensus_parameters_version())?;
+    let base = params.base_asset_id();
+    let asset = match view.transaction(tx_id)? {
+        fuel_tx::Transaction::Script(script) => script.fee_asset_id(base)?,
+        _ => *base,
+    };
+    Ok(asset.into())
+}
 
 pub struct ProgramState {
     return_type: ReturnType,
@@ -207,8 +229,17 @@ impl SuccessStatus {
         self.status.total_gas.into()
     }
 
+    /// Exact fee paid in the smallest units of feeAssetId, including the tip.
     async fn total_fee(&self) -> U64 {
         self.status.total_fee.into()
+    }
+
+    /// Asset in which the transaction paid its fee.
+    #[graphql(
+        complexity = "query_costs().block_header + query_costs().storage_read + child_complexity"
+    )]
+    async fn fee_asset_id(&self, ctx: &Context<'_>) -> async_graphql::Result<AssetId> {
+        finalized_fee_asset_id(ctx, &self.tx_id, &self.status.block_height)
     }
 }
 
@@ -228,6 +259,8 @@ impl PreconfirmationSuccessStatus {
         self.status.total_gas.into()
     }
 
+    /// Fee including the tip, in the smallest units of the signed transaction's fee asset.
+    /// If the transaction is unavailable, wait for the finalized feeAssetId.
     async fn total_fee(&self) -> U64 {
         self.status.total_fee.into()
     }
@@ -321,8 +354,17 @@ impl FailureStatus {
         self.status.total_gas.into()
     }
 
+    /// Exact fee paid in the smallest units of feeAssetId, including the tip.
     async fn total_fee(&self) -> U64 {
         self.status.total_fee.into()
+    }
+
+    /// Asset in which the transaction paid its fee.
+    #[graphql(
+        complexity = "query_costs().block_header + query_costs().storage_read + child_complexity"
+    )]
+    async fn fee_asset_id(&self, ctx: &Context<'_>) -> async_graphql::Result<AssetId> {
+        finalized_fee_asset_id(ctx, &self.tx_id, &self.status.block_height)
     }
 }
 
@@ -346,6 +388,8 @@ impl PreconfirmationFailureStatus {
         self.status.total_gas.into()
     }
 
+    /// Fee including the tip, in the smallest units of the signed transaction's fee asset.
+    /// If the transaction is unavailable, wait for the finalized feeAssetId.
     async fn total_fee(&self) -> U64 {
         self.status.total_fee.into()
     }
@@ -476,6 +520,11 @@ impl Policies {
             .get(PolicyType::Maturity)
             .and_then(|value| u32::try_from(value).ok())
             .map(Into::into)
+    }
+
+    /// Index of the Change output selecting the fee asset.
+    async fn fee_asset(&self) -> Option<U64> {
+        self.0.get(PolicyType::FeeAsset).map(Into::into)
     }
 
     async fn max_fee(&self) -> Option<U64> {

@@ -69,6 +69,7 @@ pub trait TxPool: Send + Sync {
         gas_price: u64,
         // could be used by the txpool to filter txs based on maturity
         block_height: BlockHeight,
+        prices: std::sync::Arc<fuel_core_types::services::txpool::FeeAssetPrices>,
     ) -> anyhow::Result<Self::TxSource>;
 }
 

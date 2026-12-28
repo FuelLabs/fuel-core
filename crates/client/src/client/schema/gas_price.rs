@@ -47,6 +47,27 @@ pub struct QueryEstimateGasPrice {
     pub estimate_gas_price: EstimateGasPrice,
 }
 
+#[derive(cynic::QueryFragment, Clone, Debug)]
+#[cynic(schema_path = "./assets/schema.sdl")]
+pub struct FeeAssetQuote {
+    pub asset_id: super::AssetId,
+    pub rate_numerator: U64,
+    pub rate_denominator: U64,
+    pub announcement_height: U32,
+    pub gas_price: U64,
+}
+
+#[derive(cynic::QueryFragment)]
+#[cynic(
+    schema_path = "./assets/schema.sdl",
+    graphql_type = "Query",
+    variables = "BlockHorizonArgs"
+)]
+pub struct QueryFeeAssetQuotes {
+    #[arguments(blockHorizon: $block_horizon)]
+    pub fee_asset_quotes: Vec<FeeAssetQuote>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

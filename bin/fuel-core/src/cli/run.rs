@@ -45,7 +45,10 @@ use fuel_core::{
         ServiceChannelLimits,
     },
     types::{
-        fuel_tx::ContractId,
+        fuel_tx::{
+            AssetId,
+            ContractId,
+        },
         fuel_vm::SecretKey,
         secrecy::Secret,
     },
@@ -83,6 +86,7 @@ use rlimit::{
     getrlimit,
 };
 use std::{
+    collections::BTreeMap,
     env,
     net,
     num::{
@@ -287,6 +291,18 @@ pub struct Command {
     #[arg(long = "coinbase-recipient", env)]
     pub coinbase_recipient: Option<ContractId>,
 
+    /// Accept the signed FeeAsset policy and publish additional Mints once the fee-asset STF is active.
+    #[arg(long)]
+    pub enable_fee_assets: bool,
+
+    /// Static alternate fee rate in atomic units per base asset atomic unit. Repeat for multiple assets.
+    #[arg(long = "fee-asset-rate", value_name = "ASSET_ID=POSITIVE_INTEGER", value_parser = parse_fee_asset_rate)]
+    pub fee_asset_rates: Vec<(AssetId, NonZeroU64)>,
+
+    /// JSON configuration for the local fee asset price feed.
+    #[arg(long, value_name = "PATH")]
+    pub fee_asset_price_feed: Option<PathBuf>,
+
     /// The cli arguments supported by the `TxPool`.
     #[clap(flatten)]
     pub tx_pool: TxPoolArgs,
@@ -358,6 +374,13 @@ pub struct Command {
     pub profiling: profiling::ProfilingArgs,
 }
 
+fn parse_fee_asset_rate(value: &str) -> anyhow::Result<(AssetId, NonZeroU64)> {
+    let (asset, rate) = value
+        .split_once('=')
+        .context("expected ASSET_ID=POSITIVE_INTEGER")?;
+    Ok((asset.parse().map_err(anyhow::Error::msg)?, rate.parse()?))
+}
+
 impl Command {
     pub async fn get_config(self) -> anyhow::Result<Config> {
         #[allow(deprecated)]
@@ -392,6 +415,9 @@ impl Command {
             poa_trigger,
             predefined_blocks_path,
             coinbase_recipient,
+            enable_fee_assets,
+            fee_asset_rates,
+            fee_asset_price_feed,
             #[cfg(feature = "relayer")]
             relayer_args,
             #[cfg(feature = "p2p")]
@@ -417,6 +443,14 @@ impl Command {
             memory_pool_size,
             profiling: _,
         } = self;
+
+        let mut configured_rates = BTreeMap::new();
+        for (asset, rate) in fee_asset_rates {
+            anyhow::ensure!(
+                configured_rates.insert(asset, rate).is_none(),
+                "duplicate fee asset rate for {asset}"
+            );
+        }
 
         let GasPriceArgs {
             starting_gas_price,
@@ -709,6 +743,8 @@ impl Command {
                 number_of_threads: graphql.graphql_number_of_threads,
                 database_batch_size: graphql.database_batch_size,
                 block_subscriptions_queue: graphql.block_subscriptions_queue,
+                off_chain_catch_up_parallel_blocks: graphql
+                    .off_chain_catch_up_parallel_blocks,
                 max_queries_depth: graphql.graphql_max_depth,
                 max_queries_complexity: graphql.graphql_max_complexity,
                 max_queries_recursive_depth: graphql.graphql_max_recursive_depth,
@@ -782,8 +818,16 @@ impl Command {
                 max_pending_pool_size_percentage: tx_pending_pool_size_percentage,
                 metrics: metrics.is_enabled(Module::TxPool),
             },
+            fee_asset_feed: fee_asset_price_feed
+                .filter(|_| enable_fee_assets)
+                .map(|path| -> anyhow::Result<_> {
+                    Ok(serde_json::from_reader(std::fs::File::open(path)?)?)
+                })
+                .transpose()?,
             block_producer: ProducerConfig {
                 coinbase_recipient,
+                enable_fee_assets,
+                fee_asset_rates: configured_rates,
                 metrics: metrics.is_enabled(Module::Producer),
             },
             gas_price_config,
@@ -922,6 +966,72 @@ mod tests {
 
     fn parse_command(args: &[&str]) -> anyhow::Result<Command> {
         Ok(Command::try_parse_from([""].iter().chain(args))?)
+    }
+
+    #[tokio::test]
+    async fn parse_fee_asset_rates() {
+        let first = AssetId::from([1; 32]);
+        let second = AssetId::from([2; 32]);
+        let args = [
+            "--fee-asset-rate",
+            &format!("{first}=3"),
+            "--fee-asset-rate",
+            &format!("{second}=7"),
+        ];
+        let staged = parse_command(&args).unwrap();
+        assert!(!staged.enable_fee_assets);
+        assert!(
+            parse_command(&["--enable-fee-assets"])
+                .unwrap()
+                .enable_fee_assets
+        );
+        assert_eq!(
+            staged.fee_asset_rates,
+            vec![
+                (first, NonZeroU64::new(3).unwrap()),
+                (second, NonZeroU64::new(7).unwrap())
+            ]
+        );
+        let duplicate = format!("{first}=7");
+        let duplicate_config = parse_command(&[args[0], args[1], args[2], &duplicate])
+            .unwrap()
+            .get_config()
+            .await;
+        assert!(
+            duplicate_config
+                .unwrap_err()
+                .to_string()
+                .contains("duplicate fee asset rate")
+        );
+        for invalid in ["0", "1.5", ""] {
+            assert!(
+                parse_command(&["--fee-asset-rate", &format!("{first}={invalid}")])
+                    .is_err()
+            );
+        }
+    }
+
+    fn parse_parallel_blocks(args: &[&str]) -> anyhow::Result<usize> {
+        let command = parse_command(args)?;
+        Ok(command.graphql.off_chain_catch_up_parallel_blocks.get())
+    }
+
+    #[test]
+    fn parse_off_chain_catch_up_parallel_blocks__is_one_when_not_set_or_empty() {
+        let not_set = parse_parallel_blocks(&[]);
+        let empty = parse_parallel_blocks(&["--off-chain-catch-up-parallel-blocks", ""]);
+
+        assert_eq!(not_set.unwrap(), 1);
+        assert_eq!(empty.unwrap(), 1);
+    }
+
+    #[test]
+    fn parse_off_chain_catch_up_parallel_blocks__uses_the_value() {
+        let eight = parse_parallel_blocks(&["--off-chain-catch-up-parallel-blocks", "8"]);
+        let zero = parse_parallel_blocks(&["--off-chain-catch-up-parallel-blocks", "0"]);
+
+        assert_eq!(eight.unwrap(), 8);
+        assert!(zero.is_err());
     }
 
     #[test]

@@ -61,6 +61,14 @@ impl<A> ProducerGasPriceProvider for FuelGasPriceProvider<A, u32, u64>
 where
     A: GasPriceAlgorithm + Send + Sync,
 {
+    fn fee_asset_prices(
+        &self,
+        base: u64,
+        time: fuel_core_types::tai64::Tai64,
+    ) -> fuel_core_types::services::txpool::FeeAssetPrices {
+        self.latest_gas_price.fee_asset_rates.snapshot(base, time)
+    }
+
     fn production_gas_price(&self) -> anyhow::Result<u64> {
         Ok(self.algorithm.next_gas_price())
     }

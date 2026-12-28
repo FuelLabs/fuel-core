@@ -1,7 +1,21 @@
 #![allow(non_snake_case)]
 
 use clap::Parser;
-use fuel_core_storage::transactional::HistoricalView;
+use fuel_core::{
+    database::{
+        Database,
+        database_description::off_chain::OffChain,
+    },
+    fuel_core_graphql_api::storage::Column,
+};
+use fuel_core_storage::{
+    iter::{
+        IterDirection,
+        IterableStore,
+    },
+    kv_store::Value,
+    transactional::HistoricalView,
+};
 use fuel_core_types::fuel_types::BlockHeight;
 use proptest::{
     prelude::{
@@ -11,7 +25,18 @@ use proptest::{
     prop_compose,
     proptest,
 };
-use test_helpers::fuel_core_driver::FuelCoreDriver;
+use rand::{
+    Rng,
+    SeedableRng,
+    rngs::StdRng,
+};
+use test_helpers::{
+    assemble_tx::AssembleAndRunTx,
+    counter_contract,
+    default_signing_wallet,
+    fuel_core_driver::FuelCoreDriver,
+    mint_contract,
+};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn off_chain_worker_can_recover_on_start_up_when_is_behind() -> anyhow::Result<()> {
@@ -72,6 +97,78 @@ async fn off_chain_worker_can_recover_on_start_up_when_is_behind() -> anyhow::Re
     assert_eq!(recovered_database.off_chain().latest_height(), target);
 
     recovered_driver.kill().await;
+    Ok(())
+}
+
+/// The metadata columns are left out because restarting a node can change them.
+fn index_entries(database: &Database<OffChain>) -> Vec<(Column, Vec<u8>, Value)> {
+    enum_iterator::all::<Column>()
+        .filter(|column| !matches!(column, Column::Metadata | Column::GenesisMetadata))
+        .flat_map(|column| {
+            database
+                .iter_store(column, None, None, IterDirection::Forward)
+                .map(move |entry| {
+                    let (key, value) = entry.unwrap();
+                    (column, key, value)
+                })
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn off_chain_worker_rebuilds_the_same_index_when_is_behind() -> anyhow::Result<()> {
+    const ARGS: &[&str] = &[
+        "--debug",
+        "--poa-instant",
+        "true",
+        "--state-rewind-duration",
+        "7d",
+        "--off-chain-catch-up-parallel-blocks",
+        "8",
+    ];
+    let mut rng = StdRng::seed_from_u64(1234);
+    let driver = FuelCoreDriver::spawn_feeless(ARGS).await?;
+    let client = &driver.client;
+    let database = &driver.node.shared.database;
+
+    // Given
+    let chain_info = client.chain_info().await?;
+    let base_asset_id = *chain_info.consensus_parameters.base_asset_id();
+    let (_, counter) = counter_contract::deploy(client, &mut rng).await;
+    let (_, minter) = mint_contract::deploy(client, &mut rng).await;
+    for _ in 0..20 {
+        counter_contract::increment(client, &mut rng, counter).await;
+        let sub_asset_id = rng.r#gen();
+        mint_contract::mint(client, &mut rng, minter, sub_asset_id, 100).await;
+        client
+            .run_transfer(
+                default_signing_wallet(),
+                vec![(rng.r#gen(), base_asset_id, 1)],
+            )
+            .await?;
+    }
+    let expected = index_entries(database.off_chain());
+    while database.off_chain().latest_height() > Some(0.into()) {
+        database.off_chain().rollback_last_block()?;
+    }
+    assert!(index_entries(database.off_chain()) != expected);
+    let temp_dir = driver.kill().await;
+
+    // When
+    let driver = FuelCoreDriver::spawn_feeless_with_directory(temp_dir, ARGS).await?;
+    let database = &driver.node.shared.database;
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while database.off_chain().latest_height() != database.on_chain().latest_height()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await?;
+
+    // Then
+    assert!(index_entries(database.off_chain()) == expected);
+
+    driver.kill().await;
     Ok(())
 }
 

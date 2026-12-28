@@ -1,6 +1,12 @@
 //! Clap configuration related to GraphQL service.
 
-use std::net;
+use std::{
+    net,
+    num::{
+        NonZeroUsize,
+        ParseIntError,
+    },
+};
 
 use fuel_core::fuel_core_graphql_api::DEFAULT_QUERY_COSTS;
 
@@ -25,6 +31,16 @@ pub struct GraphQLArgs {
     /// The size of the queue for block subscriptions.
     #[clap(long = "block-subscription-queue", default_value = "100", env)]
     pub block_subscriptions_queue: usize,
+
+    /// The number of blocks to re-validate in parallel while the off-chain database
+    /// catches up with the on-chain database. An empty value means `1`.
+    #[clap(
+        long = "off-chain-catch-up-parallel-blocks",
+        default_value = "1",
+        value_parser = parse_parallel_blocks,
+        env
+    )]
+    pub off_chain_catch_up_parallel_blocks: NonZeroUsize,
 
     /// The max depth of GraphQL queries.
     #[clap(long = "graphql-max-depth", default_value = "16", env)]
@@ -105,6 +121,13 @@ pub struct GraphQLArgs {
 
     #[clap(flatten)]
     pub costs: QueryCosts,
+}
+
+fn parse_parallel_blocks(value: &str) -> Result<NonZeroUsize, ParseIntError> {
+    if value.is_empty() {
+        return Ok(NonZeroUsize::MIN);
+    }
+    value.parse()
 }
 
 /// Costs for individual graphql queries.

@@ -341,6 +341,7 @@ async fn extracted_tx_inputs_freed_after_preconf_rollback() {
     let extracted = service
         .shared
         .extract_transactions_for_block(Constraints {
+            fee_asset_prices: Default::default(),
             minimal_gas_price: 0,
             max_gas: u64::MAX,
             maximum_txs: u16::MAX,

@@ -55,10 +55,7 @@ use fuel_core_storage::{
 use fuel_core_types::{
     blockchain::primitives::DaBlockHeight,
     fuel_asm::*,
-    fuel_crypto::{
-        SecretKey,
-        coins_bip32::ecdsa::signature::rand_core::SeedableRng,
-    },
+    fuel_crypto::SecretKey,
     fuel_tx::{
         AssetId,
         ConsensusParameters,
@@ -75,6 +72,7 @@ use fuel_core_types::{
 };
 use rand::{
     Rng,
+    SeedableRng,
     prelude::StdRng,
 };
 use std::{

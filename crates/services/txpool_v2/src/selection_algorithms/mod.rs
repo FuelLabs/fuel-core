@@ -11,6 +11,9 @@ pub mod ratio_tip_gas;
 
 /// Constraints that the selection algorithm has to respect.
 pub struct Constraints {
+    /// Prices fixed by the producer for this whole block.
+    pub fee_asset_prices:
+        std::sync::Arc<fuel_core_types::services::txpool::FeeAssetPrices>,
     /// Minimum gas price that all transaction must support.
     pub minimal_gas_price: u64,
     /// Maximum limit of gas that all selected transaction shouldn't exceed.
