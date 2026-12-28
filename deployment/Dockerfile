@@ -3,7 +3,7 @@ FROM --platform=$BUILDPLATFORM tonistiigi/xx AS xx
 FROM --platform=$BUILDPLATFORM rust:1.95.0-bookworm AS chef
 
 ARG TARGETPLATFORM
-RUN cargo install cargo-chef && rustup target add wasm32-unknown-unknown
+RUN cargo install cargo-chef --locked && rustup target add wasm32-unknown-unknown
 WORKDIR /build/
 
 COPY --from=xx / /

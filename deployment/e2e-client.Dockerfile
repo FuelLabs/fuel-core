@@ -1,6 +1,6 @@
 # Stage 1: Build
 FROM rust:1.95.0-bookworm AS chef
-RUN cargo install cargo-chef && rustup target add wasm32-unknown-unknown
+RUN cargo install cargo-chef --locked && rustup target add wasm32-unknown-unknown
 WORKDIR /build/
 # hadolint ignore=DL3008
 RUN apt-get update \
